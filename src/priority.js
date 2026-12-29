@@ -15,9 +15,10 @@ export class PriorityWeb {
   #queue = Promise.resolve();
   #loginError = null;
 
-  /** onStuck(page), if given, runs when a step fails, before its page closes. */
-  constructor(config, onStuck = async () => {}) {
+  /** Optional hooks: onStep(name, page) on the way to a form, onStuck(page) when a step fails. */
+  constructor(config, { onStep = async () => {}, onStuck = async () => {} } = {}) {
     this.config = config;
+    this.onStep = onStep;
     this.onStuck = onStuck;
   }
 
@@ -43,8 +44,7 @@ export class PriorityWeb {
     // A fresh page per read, so a grid left from another form is never returned.
     const page = await this.openPage();
     try {
-      await page.locator(s.menuSearch).first().fill(form);
-      await page.locator(s.menuResult).getByText(form, { exact: true }).first().click();
+      await this.#openForm(page, form);
       await page.locator(s.formTitle).getByText(form, { exact: true }).first().waitFor();
       const grid = page.locator(s.grid).first();
       await grid.waitFor();
@@ -55,6 +55,30 @@ export class PriorityWeb {
     } finally {
       await page.close();
     }
+  }
+
+  /** Finds the form through the search box, else through the subject menu. */
+  async #openForm(page, form) {
+    const { timeout, selectors: s } = this.config;
+    const named = (selector) => page.locator(selector).getByText(form, { exact: true })
+      .or(page.locator(selector).and(page.getByText(form, { exact: true }))).first();
+    const search = page.locator(s.menuSearch).first();
+    await this.onStep('home', page);
+    await search.click();
+    await search.pressSequentially(form, { delay: 40 });
+    const found = await named(s.menuResult).waitFor({ timeout: Math.min(6000, timeout) }).then(() => true, () => false);
+    await this.onStep('search', page);
+    if (found) {
+      await named(s.menuResult).click();
+    } else {
+      await search.fill('');
+      await page.keyboard.press('Escape');
+      await named(s.subject).click({ timeout: Math.min(6000, timeout) });
+      await named(s.menuItem).waitFor({ timeout: Math.min(6000, timeout) }).catch(() => {});
+      await this.onStep('submenu', page);
+      await named(s.menuItem).click({ timeout: 2000 });
+    }
+    await page.waitForTimeout(500);
   }
 
   /** Opens a signed-in page on the Priority home screen. */
@@ -92,6 +116,7 @@ export class PriorityWeb {
     const done = [];
     let lastStep = Date.now();
     let blindEnter = false;
+    let homeSince = 0;
     const step = (name) => { done.push(name); lastStep = Date.now(); };
 
     for (const end = Date.now() + timeout; Date.now() < end; await page.waitForTimeout(250)) {
@@ -103,7 +128,20 @@ export class PriorityWeb {
         step('login');
         continue;
       }
-      if (await home.isVisible()) return done.includes('company');
+      if (await page.locator(s.companyDialog).first().isVisible()) {
+        await this.#pickInDialog(page);
+        step('company');
+        continue;
+      }
+      const dialog = await page.locator(s.dialogOk).first().isVisible();
+      if (!dialog && await home.isVisible()) {
+        homeSince ||= Date.now();
+        // The company dialog opens over the home screen, a moment after it.
+        if (!company || done.includes('company') || await this.#showsCompany(page)
+          || Date.now() - homeSince > Math.min(4000, timeout / 3)) return done.includes('company');
+        continue;
+      }
+      homeSince = 0;
       let choice;
       for (const c of choices) if (!choice && !c.entered && await c.option.isVisible()) choice = c;
       if (choice && !choice.clicked) {
@@ -131,6 +169,33 @@ export class PriorityWeb {
     throw error;
   }
 
+  #showsCompany(page) {
+    const { company, selectors: s } = this.config;
+    return page.locator(s.currentCompany).getByText(company, { exact: true })
+      .or(page.locator(s.currentCompany).and(page.getByText(company, { exact: true }))).first().isVisible();
+  }
+
+  /** Picks the configured company in Priority's own dialog and confirms it. */
+  async #pickInDialog(page) {
+    const { company, selectors: s } = this.config;
+    const dialog = page.locator(s.companyDialog).first();
+    if (company) {
+      const list = dialog.locator('select').first();
+      if (await list.count()) {
+        const names = (await list.locator('option').allTextContents()).map((t) => t.replace(/\s+/g, ' ').trim());
+        const index = names.indexOf(company.replace(/\s+/g, ' '));
+        if (index < 0) {
+          throw Object.assign(new Error('The company in PRIORITY_COMPANY is not in the list Priority offers this user, so nothing was read.'), { choices: names });
+        }
+        await list.selectOption({ index });
+      } else {
+        await dialog.getByText(company, { exact: true }).first().click({ timeout: 5000 });
+      }
+    }
+    await page.locator(s.dialogOk).last().click();
+    await dialog.waitFor({ state: 'hidden' });
+  }
+
   /** Submits once: a standard submit button, else a button with a login label, else Enter. */
   async #submitLogin(page, passwordField) {
     const standard = page.locator(this.config.selectors.submit).first();
@@ -142,21 +207,26 @@ export class PriorityWeb {
 
   /** Switches to the configured company, and fails unless the screen then shows it. */
   async #useCompany(page, picked) {
-    const { company, selectors: s } = this.config;
+    const { company, timeout, selectors: s } = this.config;
     if (!company) return;
     if (picked && await page.getByText(company, { exact: true }).first().waitFor({ timeout: 5000 }).then(() => true, () => false)) return;
     const current = page.locator(s.currentCompany).first();
-    const active = page.locator(s.currentCompany).getByText(company, { exact: true })
-      .or(page.locator(s.currentCompany).and(page.getByText(company, { exact: true }))).first();
     try {
       await current.waitFor();
-      if (await active.isVisible()) return;
+      if (await this.#showsCompany(page)) return;
       await current.click();
-      await page.locator(s.companyOption).filter({ has: page.getByText(company, { exact: true }) })
-        .or(page.locator(s.companyOption).and(page.getByText(company, { exact: true }))).first().click();
-      await active.waitFor();
+      const dialog = page.locator(s.companyDialog).first();
+      const option = page.locator(s.companyOption).filter({ has: page.getByText(company, { exact: true }) })
+        .or(page.locator(s.companyOption).and(page.getByText(company, { exact: true }))).first();
+      await dialog.or(option).first().waitFor();
+      if (await dialog.isVisible()) await this.#pickInDialog(page);
+      else await option.click();
+      for (const end = Date.now() + timeout; !(await this.#showsCompany(page)); await page.waitForTimeout(200)) {
+        if (Date.now() > end) throw new Error('The company did not change');
+      }
       await page.locator(s.menuSearch).first().waitFor();
-    } catch {
+    } catch (e) {
+      if (e.choices) throw e;
       throw new Error(`Could not confirm the company "${company}", so nothing was read. Check PRIORITY_COMPANY and selectors.json.`);
     }
   }

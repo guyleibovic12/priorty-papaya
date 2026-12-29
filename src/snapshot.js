@@ -9,7 +9,7 @@ import { writeFileSync } from 'node:fs';
 export async function snapshot(page, known = {}) {
   const frames = page.context().pages().flatMap((p) => p.frames());
   return Promise.all(frames.map((f) => f.evaluate((labels) => {
-    const base = 'input,button,a,table,th,iframe,h1,h2,[role],[tabindex],[onclick]';
+    const base = 'input,button,select,a,table,th,iframe,h1,h2,[role],[tabindex],[onclick]';
     const pointer = (el) => el && getComputedStyle(el).cursor === 'pointer';
     const out = [];
     for (const el of document.querySelectorAll('body *')) {
@@ -40,12 +40,12 @@ export async function snapshot(page, known = {}) {
 export function summary(screens, maxLines = 150) {
   return Object.entries(screens).map(([name, frames]) => {
     const counts = new Map();
-    frames.forEach((elements, i) => elements.filter((e) => e.visible).forEach((e) => {
+    frames.forEach((elements, i) => elements.filter((e) => e.visible || e.match).forEach((e) => {
       const attrs = ['type', 'name', 'placeholder', 'role'].filter((k) => e[k]).map((k) => `[${k}=${e[k]}]`).join('');
-      const line = `${e.match ? `*${e.match}* ` : ''}f${i} ${e.tag}${e.id ? `#${e.id}` : ''}${e.class ? ` "${e.class}"` : ''}${attrs} < ${e.parent}`.slice(0, 220);
+      const line = `${e.visible ? '' : '(hidden) '}${e.match ? `*${e.match}* ` : ''}f${i} ${e.tag}${e.id ? `#${e.id}` : ''}${e.class ? ` "${e.class}"` : ''}${attrs} < ${e.parent}`.slice(0, 220);
       counts.set(line, (counts.get(line) ?? 0) + 1);
     }));
-    const lines = [...counts].map(([line, n]) => (n > 1 ? `${line} x${n}` : line)).sort((a, b) => b.startsWith('*') - a.startsWith('*'));
+    const lines = [...counts].map(([line, n]) => (n > 1 ? `${line} x${n}` : line)).sort((a, b) => /^(\(hidden\) )?\*/.test(b) - /^(\(hidden\) )?\*/.test(a));
     return `== ${name} (${lines.length})\n${lines.slice(0, maxLines).join('\n')}`;
   }).join('\n');
 }

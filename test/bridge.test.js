@@ -25,6 +25,16 @@ const wizards = {
   '/confirm': wizard('<ul><li tabindex=0 onkeydown="company()">עברית</li></ul>', true).replace('</script>', "document.querySelector('li').onclick = (e) => e.target.focus();</script>"),
   '/field': wizard('<input value="עברית" autofocus onkeydown="company()">', false),
 };
+// Same ids and classes as reported from the real screens; the layout is invented.
+const dialogHome = `<div id=companyName>Main</div><input class="searchInput" type=text><div id=out></div>
+<div class=subjectsMenuItem><a onclick="sub.hidden=false"><p>Plain</p></a></div><div id=sub hidden><a onclick="open1()">Plain</a></div>
+<div id=dlgs></div><script>
+const lang = '<div class=popupContent><select><option>עברית</option></select><div role=button tabindex=0 class=FirstDialogButton id=ok onkeydown="co()">OK</div></div>';
+function co() { dlgs.innerHTML = '<table class=selectCompanyDlgContent><tr><td><select id=sel><option>Main</option><option>Test Co 2</option><option>Test  Co</option></select></td><td><div role=button class=FirstDialogButton onclick="done()">OK</div></td></tr></table>'; }
+function done() { companyName.textContent = sel.selectedOptions[0].text; dlgs.innerHTML = ''; }
+function open1() { out.innerHTML = '<h1>Plain</h1><table><tr><th>A</th></tr><tr><td>' + companyName.textContent + '</td></tr></table>'; }
+setTimeout(() => { dlgs.innerHTML = lang; ok.focus(); }, 600);
+</script>`;
 const home = `<button class=company-name onclick="list.hidden=false">Main</button><div id=list hidden>
 <div role=option onclick="pick(this)">Test Co 2</div><div role=option onclick="pick(this)">Test Co</div><div role=option onclick="list.hidden=true">Broken</div></div><input type=search><div id=r></div><div id=f></div><script>
 function pick(o) { document.querySelector('.company-name').textContent = o.textContent; list.hidden = true; }
@@ -60,7 +70,7 @@ const fake = createServer(async (req, res) => {
       return res.end();
     }
   }
-  res.end(req.headers.cookie?.includes('s=1') ? (homeBroken ? '<p>Welcome</p>' : wizards[req.url] ?? home) : logins2[req.url] ?? login);
+  res.end(req.headers.cookie?.includes('s=1') ? (homeBroken ? '<p>Welcome</p>' : req.url === '/dialog' ? dialogHome : wizards[req.url] ?? home) : logins2[req.url] ?? login);
 });
 let env, web, api, base;
 before(async () => {
@@ -136,6 +146,14 @@ test('goes through the language and company screens', async () => {
       assert.equal((await w.readForm('Plain')).rows[0].A, 'Test Co', `${path} again`);
     } finally { await w.close(); }
   }));
+});
+test('uses the company dialog and the subject menu', async () => {
+  const make = (company) => new PriorityWeb(loadConfig({ ...env, PRIORITY_URL: env.PRIORITY_URL + 'dialog', PRIORITY_COMPANY: company, TIMEOUT_MS: '12000' }));
+  const [ok, bad] = [make('Test Co'), make('Nope')];
+  const [read, refused] = await Promise.allSettled([ok.readForm('Plain'), bad.readForm('Plain')]);
+  await Promise.all([ok.close(), bad.close()]);
+  assert.equal(read.value?.rows[0].A, 'Test Co', read.reason?.message);
+  assert.deepEqual(refused.reason.choices, ['Main', 'Test Co 2', 'Test Co']);
 });
 test('signs in with a Hebrew username', async () => {
   const w = new PriorityWeb(loadConfig({ ...env, PRIORITY_USER: 'קלוד' }));
