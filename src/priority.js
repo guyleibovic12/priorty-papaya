@@ -2,6 +2,13 @@ import { chromium } from 'playwright-core';
 
 export const MAX_ROWS = 1000;
 
+/** The same name can carry hidden direction marks, other dashes or other quotes. */
+export const normalize = (text) => text
+  .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '')
+  .replace(/[\u05BE\u2010-\u2015\u2212]/g, '-')
+  .replace(/[\u05F4\u201C-\u201F]/g, '"').replace(/[\u05F3\u2018-\u201B]/g, "'")
+  .replace(/\s+/g, ' ').replace(/ ?- ?/g, '-').trim();
+
 /** An error caused by the request itself, with the HTTP status to answer. */
 export class RequestError extends Error {
   constructor(status, message) {
@@ -186,10 +193,19 @@ export class PriorityWeb {
     throw error;
   }
 
-  #showsCompany(page) {
-    const { company, selectors: s } = this.config;
-    return page.locator(s.currentCompany).getByText(company, { exact: true })
-      .or(page.locator(s.currentCompany).and(page.getByText(company, { exact: true }))).first().isVisible();
+  async #showsCompany(page) {
+    const wanted = normalize(this.config.company);
+    const texts = await page.locator(this.config.selectors.currentCompany).evaluateAll(
+      (els) => els.flatMap((el) => [el.innerText, el.title, ...el.innerText.split('\n')]),
+    );
+    return texts.some((t) => normalize(t ?? '') === wanted);
+  }
+
+  async #settles(page, ms) {
+    for (const end = Date.now() + ms; Date.now() < end; await page.waitForTimeout(200)) {
+      if (await this.#showsCompany(page)) return true;
+    }
+    return false;
   }
 
   /** Picks the configured company in Priority's own dialog and confirms it. */
@@ -197,32 +213,39 @@ export class PriorityWeb {
     const { company, timeout, selectors: s } = this.config;
     const dialog = page.locator(s.companyDialog).first();
     if (company) {
-      const clean = (t) => t.replace(/\s+/g, ' ').trim();
-      const wanted = clean(company);
-      const text = dialog.getByText(company, { exact: true }).filter({ visible: true }).first();
+      const wanted = normalize(company);
       let picked = false;
       let names = [];
       // The dialog opens before its list is filled.
       for (const end = Date.now() + Math.min(15000, timeout); !picked && Date.now() < end; await page.waitForTimeout(250)) {
         names = [];
         for (const list of await dialog.locator('select').all()) {
-          const options = (await list.locator('option').allTextContents()).map(clean);
-          names.push(...options.filter(Boolean));
-          if (options.includes(wanted)) {
-            await list.selectOption({ index: options.indexOf(wanted) });
+          const options = await list.locator('option').allTextContents();
+          names.push(...options);
+          const index = options.findIndex((o) => normalize(o) === wanted);
+          if (index >= 0) {
+            await list.selectOption({ index });
             picked = true;
             break;
           }
         }
-        if (!picked && await text.isVisible()) {
-          await text.click();
+        if (picked) break;
+        // Otherwise the names are plain text, or the chosen one is a field's value.
+        const items = dialog.locator('*:visible:not(select):not(option)');
+        const texts = await items.evaluateAll((els) => els.map((el) => (el.tagName === 'INPUT' ? el.value : el.innerText) ?? ''));
+        const leaves = await items.evaluateAll((els) => els.map((el) => !el.children.length));
+        names.push(...texts.filter((_, i) => leaves[i]));
+        const index = texts.findLastIndex((t) => normalize(t) === wanted);
+        if (index >= 0) {
+          await items.nth(index).click();
           picked = true;
         }
       }
+      names = [...new Set(names.map((n) => n.trim()).filter(Boolean))];
       if (!picked) {
         throw Object.assign(new Error(names.length
-          ? 'The company in PRIORITY_COMPANY is not in the list Priority offers this user, so nothing was read.'
-          : 'The company dialog opened, but its list could not be read, so nothing was read. .env needs no change.'), { choices: names });
+          ? 'The company in PRIORITY_COMPANY is not in the company dialog, so nothing was read.'
+          : 'The company dialog opened, but its list could not be read, so nothing was read.'), { choices: names });
       }
     }
     await page.locator(s.dialogOk).last().click();
@@ -242,7 +265,7 @@ export class PriorityWeb {
   async #useCompany(page, picked) {
     const { company, timeout, selectors: s } = this.config;
     if (!company) return;
-    if (picked && await page.getByText(company, { exact: true }).first().waitFor({ timeout: 5000 }).then(() => true, () => false)) return;
+    if (picked && await this.#settles(page, 5000)) return;
     const current = page.locator(s.currentCompany).first();
     try {
       await current.waitFor();
@@ -254,9 +277,7 @@ export class PriorityWeb {
       await dialog.or(option).first().waitFor();
       if (await dialog.isVisible()) await this.#pickInDialog(page);
       else await option.click();
-      for (const end = Date.now() + timeout; !(await this.#showsCompany(page)); await page.waitForTimeout(200)) {
-        if (Date.now() > end) throw new Error('The company did not change');
-      }
+      if (!(await this.#settles(page, timeout))) throw new Error('The company did not change');
       await page.locator(s.menuSearch).first().waitFor();
     } catch (e) {
       if (e.choices) throw e;

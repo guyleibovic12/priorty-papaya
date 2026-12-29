@@ -92,8 +92,8 @@ async function main() {
   } catch (e) {
     console.error(`\nInstalled, but the connection test did not pass:\n${e.message}\n`);
     if (e.choices?.length) {
-      console.error(`Companies in the list:\n  ${e.choices.join('\n  ')}\n`);
-      console.error("Put the exact name in .env, as PRIORITY_COMPANY='...', and run this again.\n");
+      console.error(`Texts in the company dialog:\n  ${e.choices.join('\n  ')}\n`);
+      console.error("If your company is there under another name, put that name in .env as PRIORITY_COMPANY='...' and run this again.\n");
     }
     if (copied) console.error('The screen structure (no data) is on your clipboard. Go to the Claude chat, press Ctrl+V and send.');
     else if (existsSync(report)) console.error(`Send this file to Claude (screen structure only, no data): ${report}`);

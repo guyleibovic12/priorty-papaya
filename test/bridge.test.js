@@ -31,8 +31,11 @@ const dialogHome = `<div id=hd hidden><div id=companyName>Main</div><input class
 <div id=dlgs></div><script>
 const lang = '<div class=popupContent><select><option>עברית</option></select><div role=button tabindex=0 class=FirstDialogButton id=ok onkeydown="co()">OK</div></div>';
 function co() { hd.hidden = false; dlgs.innerHTML = '<table class=selectCompanyDlgContent><tr><td><select></select><select id=sel></select></td><td><div role=button class=FirstDialogButton onclick="done()">OK</div></td></tr></table>';
-  if (location.search !== '?empty') setTimeout(() => { sel.innerHTML = '<option>Main</option><option>Test Co 2</option><option>Test  Co</option>'; }, 1000); }
-function done() { companyName.textContent = sel.selectedOptions[0].text; dlgs.innerHTML = ''; }
+  if (location.search === '?text') { sel.outerHTML = '<div id=ls><div onclick="pickT(this)">Main</div><div onclick="pickT(this)">Test Co 2</div><div onclick="pickT(this)">\\u200FTest\\u00A0Co</div></div>'; }
+  else if (location.search !== '?empty') setTimeout(() => { sel.innerHTML = '<option>Main</option><option>Test Co 2</option><option>Test  Co</option>'; }, 1000); }
+let chosen;
+function pickT(o) { chosen = o.textContent; }
+function done() { companyName.textContent = chosen ?? sel.selectedOptions[0].text; dlgs.innerHTML = ''; }
 function open1() { out.innerHTML = '<h1>Plain</h1><table><tr><th>A</th></tr><tr><td>' + companyName.textContent + '</td></tr></table>'; }
 setTimeout(() => { dlgs.innerHTML = lang; ok.focus(); }, 5500);
 </script>`;
@@ -150,12 +153,13 @@ test('goes through the language and company screens', async () => {
 });
 test('uses the company dialog and the subject menu', async () => {
   const make = (company, path = 'dialog') => new PriorityWeb(loadConfig({ ...env, PRIORITY_URL: env.PRIORITY_URL + path, PRIORITY_COMPANY: company, TIMEOUT_MS: '9000' }));
-  const [ok, bad, empty] = [make('Test Co'), make('Nope'), make('Test Co', 'dialog?empty')];
-  const [read, refused, unread] = await Promise.allSettled([ok, bad, empty].map((w) => w.readForm('Plain')));
-  await Promise.all([ok, bad, empty].map((w) => w.close()));
+  const [text, ok, bad, empty] = [make('Test Co', 'dialog?text'), make('Test Co'), make('Nope'), make('Test Co', 'dialog?empty')];
+  const [asText, read, refused, unread] = await Promise.allSettled([text, ok, bad, empty].map((w) => w.readForm('Plain')));
+  await Promise.all([text, ok, bad, empty].map((w) => w.close()));
+  assert.match(asText.value?.rows[0].A ?? asText.reason.message, /^\W?Test.Co$/);
   assert.equal(read.value?.rows[0].A, 'Test Co', read.reason?.message);
-  assert.deepEqual(refused.reason.choices, ['Main', 'Test Co 2', 'Test Co']);
-  assert.match(unread.reason.message, /could not be read/);
+  assert.deepEqual(refused.reason.choices, ['Main', 'Test Co 2', 'Test  Co', 'OK']);
+  assert.deepEqual(unread.reason.choices, ['OK']);
 });
 test('signs in with a Hebrew username', async () => {
   const w = new PriorityWeb(loadConfig({ ...env, PRIORITY_USER: 'קלוד' }));
