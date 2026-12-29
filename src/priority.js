@@ -80,9 +80,9 @@ export class PriorityWeb {
           await home.waitFor();
         } catch {
           // Repeated failures can lock the Priority user, so never retry by itself.
-          this.#loginError = new Error(
-            'Login did not reach the home screen. Check the user, password and selectors.json, then restart. No further login will be tried.',
-          );
+          this.#loginError = new Error(await passwordField.isVisible()
+            ? 'Login: still on the login screen. The username or password was refused, or the form was not sent. Not trying again until restart.'
+            : 'Login: the login screen is gone, so the user and password were probably accepted, but the home screen was not recognized. selectors.json needs adjusting.');
           throw this.#loginError;
         }
       }

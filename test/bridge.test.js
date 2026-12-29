@@ -35,6 +35,7 @@ function virtual() {
 }</script>`;
 
 let logins = 0;
+let homeBroken = false;
 const token = 't'.repeat(32);
 const fake = createServer(async (req, res) => {
   let body = '';
@@ -42,12 +43,13 @@ const fake = createServer(async (req, res) => {
   res.setHeader('content-type', 'text/html; charset=utf-8');
   if (req.method === 'POST') {
     logins++;
-    if (body === 'u=bot&p=ok') {
+    const user = new URLSearchParams(body);
+    if (['bot', 'קלוד'].includes(user.get('u')) && user.get('p') === 'ok') {
       res.writeHead(303, { 'set-cookie': 's=1', location: '/' });
       return res.end();
     }
   }
-  res.end(req.headers.cookie?.includes('s=1') ? home : logins2[req.url] ?? login);
+  res.end(req.headers.cookie?.includes('s=1') ? (homeBroken ? '<p>Welcome</p>' : home) : logins2[req.url] ?? login);
 });
 let env, web, api, base;
 before(async () => {
@@ -111,13 +113,22 @@ test('snapshot marks known names and leaves out page text', async () => {
   assert.match(text, /"match":\["company"\],"tag":"button"/);
   assert.doesNotMatch(text, /Main|Test Co/);
 });
+test('signs in with a Hebrew username', async () => {
+  const w = new PriorityWeb(loadConfig({ ...env, PRIORITY_USER: 'קלוד' }));
+  try { assert.equal((await w.readForm('Plain')).rows.length, 2); } finally { await w.close(); }
+});
 test('a failed login is tried only once', async () => {
   const bad = new PriorityWeb(loadConfig({ ...env, PRIORITY_PASSWORD: 'no', TIMEOUT_MS: '1000' }));
   const start = logins;
-  await assert.rejects(bad.readForm('Plain'), /Login/);
-  await assert.rejects(bad.readForm('Plain'), /Login/);
+  await assert.rejects(bad.readForm('Plain'), /still on the login screen/);
+  await assert.rejects(bad.readForm('Plain'), /still on the login screen/);
   assert.equal(logins, start + 1);
   await bad.close();
+});
+test('an unknown home screen is not reported as a refused password', async () => {
+  const w = new PriorityWeb(loadConfig({ ...env, TIMEOUT_MS: '1000' }));
+  homeBroken = true;
+  try { await assert.rejects(w.readForm('Plain'), /probably accepted/); } finally { homeBroken = false; await w.close(); }
 });
 test('MCP server lists and reads forms', async () => {
   const client = new Client({ name: 'test', version: '1' });

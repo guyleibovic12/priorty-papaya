@@ -56,6 +56,10 @@ async function main() {
   const user = (await ask(old.PRIORITY_USER ? `Username [${old.PRIORITY_USER}]: ` : 'Username: ')).trim() || old.PRIORITY_USER;
   const password = (await ask(old.PRIORITY_PASSWORD ? 'Password [Enter keeps the saved one]: ' : 'Password: ', { hidden: true })) || old.PRIORITY_PASSWORD;
   if (!user || !password) throw new Error('Username and password are required.');
+  if (/[\u0590-\u05FF]/.test(password)) {
+    console.warn('Note: the password contains Hebrew letters. If that is not intended, press Ctrl+C, switch the keyboard to English and run again.');
+    await ask('Press Enter to continue: ');
+  }
   const env = {
     PRIORITY_FORMS: 'לקוחות,הזמנות לקוח',
     API_TOKEN: randomBytes(32).toString('hex'),
