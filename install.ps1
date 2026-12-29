@@ -1,5 +1,5 @@
 # Installs or updates the Priority bridge on Windows. ASCII only, for PowerShell 5.1.
-param([string]$Url = '')
+param([string]$Url = '', [string]$Company = '')
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
@@ -29,5 +29,6 @@ if ($LASTEXITCODE -ne 0) { throw 'npm could not install the packages.' }
 
 $setup = @('scripts/setup.js')
 if ($Url) { $setup += @('--url', $Url) }
+if ($Company) { $setup += @('--company', $Company) }
 node @setup
 exit $LASTEXITCODE

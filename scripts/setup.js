@@ -48,7 +48,7 @@ async function ask(prompt, { hidden = false } = {}) {
 }
 
 async function main() {
-  const { values: args } = parseArgs({ options: { url: { type: 'string' } } });
+  const { values: args } = parseArgs({ options: { url: { type: 'string' }, company: { type: 'string' } } });
   const envFile = join(root, '.env');
   const old = existsSync(envFile) ? parseEnv(readFileSync(envFile, 'utf8')) : {};
   const url = args.url || old.PRIORITY_URL || (await ask('Priority web address: ')).trim();
@@ -60,6 +60,7 @@ async function main() {
     PRIORITY_FORMS: 'לקוחות,הזמנות לקוח',
     API_TOKEN: randomBytes(32).toString('hex'),
     ...old,
+    ...(args.company ? { PRIORITY_COMPANY: args.company } : {}),
     PRIORITY_URL: url, PRIORITY_USER: user, PRIORITY_PASSWORD: password,
   };
   const config = loadConfig({ ...process.env, ...env });

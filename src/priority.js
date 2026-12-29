@@ -48,7 +48,7 @@ export class PriorityWeb {
       await page.locator(s.formTitle).getByText(form, { exact: true }).first().waitFor();
       const grid = page.locator(s.grid).first();
       await grid.waitFor();
-      return { form, ...(await this.#readGrid(page, grid, limit)) };
+      return { form, company: this.config.company ?? 'default (not checked)', ...(await this.#readGrid(page, grid, limit)) };
     } catch (e) {
       await this.onStuck(page);
       throw e;
@@ -86,11 +86,32 @@ export class PriorityWeb {
           throw this.#loginError;
         }
       }
+      await this.#useCompany(page);
       return page;
     } catch (e) {
       await this.onStuck(page);
       await page.close();
       throw e;
+    }
+  }
+
+  /** Switches to the configured company, and fails unless the screen then shows it. */
+  async #useCompany(page) {
+    const { company, selectors: s } = this.config;
+    if (!company) return;
+    const current = page.locator(s.currentCompany).first();
+    const active = page.locator(s.currentCompany).getByText(company, { exact: true })
+      .or(page.locator(s.currentCompany).and(page.getByText(company, { exact: true }))).first();
+    try {
+      await current.waitFor();
+      if (await active.isVisible()) return;
+      await current.click();
+      await page.locator(s.companyOption).filter({ has: page.getByText(company, { exact: true }) })
+        .or(page.locator(s.companyOption).and(page.getByText(company, { exact: true }))).first().click();
+      await active.waitFor();
+      await page.locator(s.menuSearch).first().waitFor();
+    } catch {
+      throw new Error(`Could not confirm the company "${company}", so nothing was read. Check PRIORITY_COMPANY and selectors.json.`);
     }
   }
 

@@ -9,12 +9,12 @@
 
 ## התקנה ב-Windows
 
-פותחים PowerShell, מחליפים את `https://YOUR-PRIORITY-ADDRESS/` בכתובת הסביבה הייעודית ומריצים:
+פותחים PowerShell, מחליפים את `https://YOUR-PRIORITY-ADDRESS/` בכתובת הפריוריטי ואת `COMPANY-NAME` בשם הסביבה (החברה), בדיוק כפי שהוא מוצג בפריוריטי, ומריצים:
 
 </div>
 
 ```powershell
-if(!(Get-Command git -ErrorAction 0)){winget install -e --id Git.Git --accept-source-agreements --accept-package-agreements; $env:Path+=";$env:ProgramFiles\Git\cmd"}; if(!(Test-Path "$HOME\priority-bridge")){git clone https://github.com/guyleibovic12/priorty-papaya "$HOME\priority-bridge"}; powershell -ExecutionPolicy Bypass -File "$HOME\priority-bridge\install.ps1" -Url "https://YOUR-PRIORITY-ADDRESS/"
+if(!(Get-Command git -ErrorAction 0)){winget install -e --id Git.Git --accept-source-agreements --accept-package-agreements; $env:Path+=";$env:ProgramFiles\Git\cmd"}; if(!(Test-Path "$HOME\priority-bridge")){git clone https://github.com/guyleibovic12/priorty-papaya "$HOME\priority-bridge"}; git -C "$HOME\priority-bridge" pull --ff-only; powershell -ExecutionPolicy Bypass -File "$HOME\priority-bridge\install.ps1" -Url "https://YOUR-PRIORITY-ADDRESS/" -Company "COMPANY-NAME"
 ```
 
 <div dir="rtl">
@@ -55,6 +55,7 @@ curl -H "Authorization: Bearer $API_TOKEN" "http://127.0.0.1:8080/forms/<url-enc
 
 ## חשוב לדעת
 
+- כשמוגדר `PRIORITY_COMPANY`, השרת עובר לסביבה הזו ומוודא ששמה מוצג. אם לא הצליח לוודא, הוא לא קורא כלום.
 - `complete: false` אומר שיש, או שייתכן שיש, שורות נוספות. אין להסיק מהתשובה סכומים סופיים.
 - אחרי כניסה שנכשלה השרת לא מנסה שוב עד הפעלה מחדש, כדי לא לנעול את המשתמש.
 - רק מסכים שרשומים ב-`PRIORITY_FORMS` נגישים. כדאי להגביל את המשתמש לקריאה גם בפריוריטי עצמה.

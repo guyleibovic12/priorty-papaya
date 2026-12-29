@@ -18,6 +18,7 @@ export function loadConfig(env = process.env) {
     url: url.href,
     user: env.PRIORITY_USER,
     password: env.PRIORITY_PASSWORD,
+    company: env.PRIORITY_COMPANY?.trim() || undefined,
     forms: env.PRIORITY_FORMS.split(',').map((s) => s.trim()).filter(Boolean),
     headless: env.HEADLESS !== 'false',
     browser: browserOptions(env),

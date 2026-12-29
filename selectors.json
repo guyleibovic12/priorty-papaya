@@ -2,6 +2,8 @@
   "username": "input[type=text]:visible, input[type=email]:visible, input:not([type]):visible",
   "password": "input[type=password]:visible",
   "submit": "button[type=submit]:visible, input[type=submit]:visible",
+  "currentCompany": "[class*=company i]:visible",
+  "companyOption": "[role=option]:visible, [role=menuitem]:visible, [role=row]:visible, li:visible",
   "menuSearch": "input[type=search]:visible, [role=searchbox]:visible",
   "menuResult": "[role=option]:visible, [role=menuitem]:visible",
   "formTitle": "[role=heading]:visible, h1:visible, h2:visible",

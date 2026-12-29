@@ -16,6 +16,7 @@ const out = {};
 for (const [name, prompt] of [
   ['login', 'Wait for the login screen, then press Enter '],
   ['home', 'Sign in, wait for the home screen, then press Enter '],
+  ['company', 'Open the company switcher, leave its list open, then press Enter '],
   ['search', 'Type a form name in the menu search, leave the results open, then press Enter '],
   ['form', 'Open that form so its rows show, then press Enter '],
 ]) {

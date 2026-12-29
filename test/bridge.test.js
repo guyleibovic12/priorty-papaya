@@ -10,13 +10,16 @@ import { createApi } from '../src/api.js';
 
 // An invented stand-in. It does not reproduce Priority's real screens.
 const login = '<form method=post><input name=u><input name=p type=password><button type=submit>In</button></form>';
-const home = `<input type=search><div id=r></div><div id=f></div><script>
+const home = `<button class=company-name onclick="list.hidden=false">Main</button><div id=list hidden>
+<div role=option onclick="pick(this)">Test Co 2</div><div role=option onclick="pick(this)">Test Co</div><div role=option onclick="list.hidden=true">Broken</div></div><input type=search><div id=r></div><div id=f></div><script>
+function pick(o) { document.querySelector('.company-name').textContent = o.textContent; list.hidden = true; }
 const names = ['Customers', 'Plain'];
 document.querySelector('input').oninput = (e) => {
   r.innerHTML = names.filter(n => n === e.target.value).map(n => '<div role=option>' + n + '</div>').join('');
   r.onclick = () => e.target.value === 'Customers' ? virtual() : plain();
 };
-function plain() { f.innerHTML = '<h1>Plain</h1><table><tr><th>A</th></tr><tr><td>x</td></tr><tr><td>x</td></tr></table>'; }
+function plain() { const v = document.querySelector('.company-name').textContent === 'Main' ? 'x' : document.querySelector('.company-name').textContent;
+  f.innerHTML = '<h1>Plain</h1><table><tr><th>A</th></tr><tr><td>' + v + '</td></tr><tr><td>' + v + '</td></tr></table>'; }
 function virtual() {
   f.innerHTML = '<h1>Customers</h1><div role=grid style="height:200px;overflow-y:auto"><div role=row><span role=columnheader>No</span><span role=columnheader>Name</span></div><div id=b style="position:relative;height:5000px"></div></div>';
   const g = f.querySelector('[role=grid]');
@@ -69,6 +72,18 @@ test('keeps identical rows, and queued reads do not mix', async () => {
   assert.deepEqual(a.rows, [{ A: 'x' }, { A: 'x' }]);
   assert.equal(b.rows.length, 5);
   assert.equal(logins, 1);
+});
+test('reads only from the configured company', async () => {
+  const read = async (company) => {
+    const w = new PriorityWeb(loadConfig({ ...env, PRIORITY_COMPANY: company, TIMEOUT_MS: '1500' }));
+    try { return await w.readForm('Plain'); } finally { await w.close(); }
+  };
+  const [ok, same, missing, broken] = await Promise.allSettled(['Test Co', 'Main', 'Nope', 'Broken'].map(read));
+  assert.equal(ok.value.rows[0].A, 'Test Co');
+  assert.equal(ok.value.company, 'Test Co');
+  assert.equal(same.value.rows[0].A, 'x');
+  assert.match(missing.reason.message, /nothing was read/);
+  assert.match(broken.reason.message, /nothing was read/);
 });
 test('HTTP API guards access', async () => {
   const headers = { authorization: `Bearer ${token}` };
