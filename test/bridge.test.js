@@ -30,10 +30,11 @@ const dialogHome = `<div id=hd hidden><div id=companyName>Main</div><input class
 <div class=subjectsMenuItem><a onclick="sub.hidden=false"><p>Plain</p></a></div><div id=sub hidden><a onclick="open1()">Plain</a></div>
 <div id=dlgs></div><script>
 const lang = '<div class=popupContent><select><option>עברית</option></select><div role=button tabindex=0 class=FirstDialogButton id=ok onkeydown="co()">OK</div></div>';
-function co() { hd.hidden = false; dlgs.innerHTML = '<table class=selectCompanyDlgContent><tr><td><select id=sel><option>Main</option><option>Test Co 2</option><option>Test  Co</option></select></td><td><div role=button class=FirstDialogButton onclick="done()">OK</div></td></tr></table>'; }
+function co() { hd.hidden = false; dlgs.innerHTML = '<table class=selectCompanyDlgContent><tr><td><select></select><select id=sel></select></td><td><div role=button class=FirstDialogButton onclick="done()">OK</div></td></tr></table>';
+  if (location.search !== '?empty') setTimeout(() => { sel.innerHTML = '<option>Main</option><option>Test Co 2</option><option>Test  Co</option>'; }, 1000); }
 function done() { companyName.textContent = sel.selectedOptions[0].text; dlgs.innerHTML = ''; }
 function open1() { out.innerHTML = '<h1>Plain</h1><table><tr><th>A</th></tr><tr><td>' + companyName.textContent + '</td></tr></table>'; }
-setTimeout(() => { dlgs.innerHTML = lang; ok.focus(); }, location.search ? 0 : 5500);
+setTimeout(() => { dlgs.innerHTML = lang; ok.focus(); }, 5500);
 </script>`;
 const home = `<button class=company-name onclick="list.hidden=false">Main</button><div id=list hidden>
 <div role=option onclick="pick(this)">Test Co 2</div><div role=option onclick="pick(this)">Test Co</div><div role=option onclick="list.hidden=true">Broken</div></div><input type=search><div id=r></div><div id=f></div><script>
@@ -70,7 +71,7 @@ const fake = createServer(async (req, res) => {
       return res.end();
     }
   }
-  res.end(req.headers.cookie?.includes('s=1') ? (homeBroken ? '<p>Welcome</p>' : req.url === '/dialog' ? dialogHome : wizards[req.url] ?? home) : logins2[req.url] ?? login);
+  res.end(req.headers.cookie?.includes('s=1') ? (homeBroken ? '<p>Welcome</p>' : req.url.startsWith('/dialog') ? dialogHome : wizards[req.url] ?? home) : logins2[req.url] ?? login);
 });
 let env, web, api, base;
 before(async () => {
@@ -148,12 +149,13 @@ test('goes through the language and company screens', async () => {
   }));
 });
 test('uses the company dialog and the subject menu', async () => {
-  const make = (company) => new PriorityWeb(loadConfig({ ...env, PRIORITY_URL: env.PRIORITY_URL + 'dialog', PRIORITY_COMPANY: company, TIMEOUT_MS: '9000' }));
-  const [ok, bad] = [make('Test Co'), make('Nope')];
-  const [read, refused] = await Promise.allSettled([ok.readForm('Plain'), bad.readForm('Plain')]);
-  await Promise.all([ok.close(), bad.close()]);
+  const make = (company, path = 'dialog') => new PriorityWeb(loadConfig({ ...env, PRIORITY_URL: env.PRIORITY_URL + path, PRIORITY_COMPANY: company, TIMEOUT_MS: '9000' }));
+  const [ok, bad, empty] = [make('Test Co'), make('Nope'), make('Test Co', 'dialog?empty')];
+  const [read, refused, unread] = await Promise.allSettled([ok, bad, empty].map((w) => w.readForm('Plain')));
+  await Promise.all([ok, bad, empty].map((w) => w.close()));
   assert.equal(read.value?.rows[0].A, 'Test Co', read.reason?.message);
   assert.deepEqual(refused.reason.choices, ['Main', 'Test Co 2', 'Test Co']);
+  assert.match(unread.reason.message, /could not be read/);
 });
 test('signs in with a Hebrew username', async () => {
   const w = new PriorityWeb(loadConfig({ ...env, PRIORITY_USER: 'קלוד' }));

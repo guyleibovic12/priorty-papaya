@@ -91,7 +91,7 @@ async function main() {
     await priority.readForm(config.forms[0], 1);
   } catch (e) {
     console.error(`\nInstalled, but the connection test did not pass:\n${e.message}\n`);
-    if (e.choices) {
+    if (e.choices?.length) {
       console.error(`Companies in the list:\n  ${e.choices.join('\n  ')}\n`);
       console.error("Put the exact name in .env, as PRIORITY_COMPANY='...', and run this again.\n");
     }

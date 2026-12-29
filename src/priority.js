@@ -194,19 +194,35 @@ export class PriorityWeb {
 
   /** Picks the configured company in Priority's own dialog and confirms it. */
   async #pickInDialog(page) {
-    const { company, selectors: s } = this.config;
+    const { company, timeout, selectors: s } = this.config;
     const dialog = page.locator(s.companyDialog).first();
     if (company) {
-      const list = dialog.locator('select').first();
-      if (await list.count()) {
-        const names = (await list.locator('option').allTextContents()).map((t) => t.replace(/\s+/g, ' ').trim());
-        const index = names.indexOf(company.replace(/\s+/g, ' '));
-        if (index < 0) {
-          throw Object.assign(new Error('The company in PRIORITY_COMPANY is not in the list Priority offers this user, so nothing was read.'), { choices: names });
+      const clean = (t) => t.replace(/\s+/g, ' ').trim();
+      const wanted = clean(company);
+      const text = dialog.getByText(company, { exact: true }).filter({ visible: true }).first();
+      let picked = false;
+      let names = [];
+      // The dialog opens before its list is filled.
+      for (const end = Date.now() + Math.min(15000, timeout); !picked && Date.now() < end; await page.waitForTimeout(250)) {
+        names = [];
+        for (const list of await dialog.locator('select').all()) {
+          const options = (await list.locator('option').allTextContents()).map(clean);
+          names.push(...options.filter(Boolean));
+          if (options.includes(wanted)) {
+            await list.selectOption({ index: options.indexOf(wanted) });
+            picked = true;
+            break;
+          }
         }
-        await list.selectOption({ index });
-      } else {
-        await dialog.getByText(company, { exact: true }).first().click({ timeout: 5000 });
+        if (!picked && await text.isVisible()) {
+          await text.click();
+          picked = true;
+        }
+      }
+      if (!picked) {
+        throw Object.assign(new Error(names.length
+          ? 'The company in PRIORITY_COMPANY is not in the list Priority offers this user, so nothing was read.'
+          : 'The company dialog opened, but its list could not be read, so nothing was read. .env needs no change.'), { choices: names });
       }
     }
     await page.locator(s.dialogOk).last().click();

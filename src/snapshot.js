@@ -14,8 +14,8 @@ export async function snapshot(page, known = {}) {
     const out = [];
     for (const el of document.querySelectorAll('body *')) {
       const text = el.textContent.length < 200 ? el.textContent.trim() : '';
-      const match = Object.keys(labels).filter((k) => labels[k] && labels[k] === text);
-      if (!match.length && !el.matches(base) && !(pointer(el) && !pointer(el.parentElement))) continue;
+      const match = Object.keys(labels).filter((k) => labels[k] && (labels[k] === text || labels[k] === el.value));
+      if (!match.length && !el.closest('.selectCompanyDlgContent') && !el.matches(base) && !(pointer(el) && !pointer(el.parentElement))) continue;
       const attr = (name) => el.getAttribute(name) || undefined;
       out.push({
         match: match.length ? match : undefined,
@@ -23,6 +23,7 @@ export async function snapshot(page, known = {}) {
         id: el.id || undefined,
         class: attr('class'),
         type: attr('type'),
+        options: el.tagName === 'SELECT' ? String(el.options.length) : undefined,
         name: attr('name'),
         placeholder: attr('placeholder'),
         role: attr('role'),
@@ -41,7 +42,7 @@ export function summary(screens, maxLines = 150) {
   return Object.entries(screens).map(([name, frames]) => {
     const counts = new Map();
     frames.forEach((elements, i) => elements.filter((e) => e.visible || e.match).forEach((e) => {
-      const attrs = ['type', 'name', 'placeholder', 'role'].filter((k) => e[k]).map((k) => `[${k}=${e[k]}]`).join('');
+      const attrs = ['type', 'options', 'name', 'placeholder', 'role'].filter((k) => e[k]).map((k) => `[${k}=${e[k]}]`).join('');
       const line = `${e.visible ? '' : '(hidden) '}${e.match ? `*${e.match}* ` : ''}f${i} ${e.tag}${e.id ? `#${e.id}` : ''}${e.class ? ` "${e.class}"` : ''}${attrs} < ${e.parent}`.slice(0, 220);
       counts.set(line, (counts.get(line) ?? 0) + 1);
     }));
