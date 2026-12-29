@@ -7,14 +7,26 @@
 
 **מצב:** נבדק מול מסך דמה בלבד. צריך להתאים את `selectors.json` לממשק האמיתי.
 
-## התקנה
+## התקנה ב-Windows
 
-דרושים Node 22.9 ומעלה ו-Chrome.
+פותחים PowerShell, מחליפים את `https://YOUR-PRIORITY-ADDRESS/` בכתובת הסביבה הייעודית ומריצים:
 
-1. `npm install`
-2. להעתיק את `.env.example` אל `.env` ולמלא. ב-`BROWSER_PATH` לרשום את הנתיב ל-Chrome.
-3. `npm run discover`: נפתח דפדפן, ונכנסים ידנית לפי ההוראות. נשמר `discovery.json` עם מבנה המסך, בלי ערכי שדות ובלי תוכן הטבלה.
-4. לעדכן את `selectors.json` לפי הקובץ.
+</div>
+
+```powershell
+if(!(Get-Command git -ErrorAction 0)){winget install -e --id Git.Git --accept-source-agreements --accept-package-agreements; $env:Path+=";$env:ProgramFiles\Git\cmd"}; if(!(Test-Path "$HOME\priority-bridge")){git clone https://github.com/guyleibovic12/priorty-papaya "$HOME\priority-bridge"}; powershell -ExecutionPolicy Bypass -File "$HOME\priority-bridge\install.ps1" -Url "https://YOUR-PRIORITY-ADDRESS/"
+```
+
+<div dir="rtl">
+
+המתקין מתקין Git ו-Node.js אם חסרים, מושך את הקוד, שואל שם משתמש וסיסמה ובודק את החיבור.
+אם הבדיקה עוברת ו-Claude Desktop מותקן, הוא מוסיף אליו את השרת ושומר גיבוי של ההגדרות.
+אם לא, נשמר `discovery.json` עם מבנה המסך, בלי ערכי שדות ובלי תוכן הטבלה, ולפיו מתאימים את `selectors.json`.
+הרצה חוזרת של אותה שורה מעדכנת את הקוד; Enter משאיר את המשתמש והסיסמה הקיימים.
+
+הסיסמה נשמרת כטקסט רגיל בקובץ `.env` במחשב, ולא נכנסת ל-git.
+רשימת המסכים המותרים נמצאת שם תחת `PRIORITY_FORMS`.
+למיפוי ידני של כל השלבים: `npm run discover`.
 
 ## הפעלה
 

@@ -3,24 +3,14 @@
 import { writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { chromium } from 'playwright-core';
+import { browserOptions } from '../src/config.js';
+import { snapshot } from '../src/snapshot.js';
 
 if (!process.env.PRIORITY_URL) throw new Error('Missing setting: PRIORITY_URL');
-const browser = await chromium.launch({ headless: false, executablePath: process.env.BROWSER_PATH || undefined });
+const browser = await chromium.launch({ headless: false, ...browserOptions() });
 const page = await browser.newPage();
 await page.goto(process.env.PRIORITY_URL);
 const rl = createInterface({ input: process.stdin, output: process.stdout });
-
-const snapshot = async () => Promise.all(page.context().pages().flatMap((p) => p.frames()).map((f) => f.evaluate(() =>
-  [...document.querySelectorAll('input,button,table,th,iframe,h1,h2,[role]')].slice(0, 1500).map((el) => ({
-    tag: el.tagName.toLowerCase(),
-    id: el.id || undefined,
-    class: el.getAttribute('class') || undefined,
-    type: el.getAttribute('type') || undefined,
-    role: el.getAttribute('role') || undefined,
-    rowIndex: el.getAttribute('aria-rowindex') || undefined,
-    visible: el.getClientRects().length > 0,
-    parent: el.parentElement ? `${el.parentElement.tagName.toLowerCase()}.${el.parentElement.getAttribute('class') ?? ''}` : undefined,
-  })))));
 
 const out = {};
 for (const [name, prompt] of [
@@ -30,7 +20,7 @@ for (const [name, prompt] of [
   ['form', 'Open that form so its rows show, then press Enter '],
 ]) {
   await rl.question(prompt);
-  out[name] = await snapshot();
+  out[name] = await snapshot(page);
 }
 writeFileSync('discovery.json', JSON.stringify(out, null, 1));
 console.log('Saved discovery.json. Look through it before you share it.');

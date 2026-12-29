@@ -1,0 +1,101 @@
+// Asks for the Priority user, writes .env, tests the connection and, if it
+// works, adds the MCP server to Claude Desktop.
+import { randomBytes } from 'node:crypto';
+import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { createInterface } from 'node:readline/promises';
+import { Writable } from 'node:stream';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parseArgs, parseEnv } from 'node:util';
+import { loadConfig } from '../src/config.js';
+import { PriorityWeb } from '../src/priority.js';
+import { snapshot } from '../src/snapshot.js';
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+
+export function envText(values) {
+  return Object.entries(values).map(([key, value]) => {
+    const quote = ["'", '`', '"'].find((q) => !value.includes(q) && !(q === '"' && value.includes('\\')));
+    const line = `${key}=${quote}${value}${quote}\n`;
+    if (!quote || parseEnv(line)[key] !== value) throw new Error(`${key} has characters that .env cannot hold`);
+    return line;
+  }).join('');
+}
+
+/** Adds this server to a Claude Desktop config file and keeps everything else. */
+export function addToClaude(file, entry) {
+  let config = {};
+  if (existsSync(file)) {
+    config = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    copyFileSync(file, `${file}.priority-backup`);
+  }
+  config.mcpServers = { ...config.mcpServers, priority: entry };
+  writeFileSync(file, JSON.stringify(config, null, 2));
+}
+
+async function ask(prompt, { hidden = false } = {}) {
+  let mute = false;
+  const output = new Writable({ write(chunk, _enc, done) { if (!mute) process.stdout.write(chunk); done(); } });
+  const rl = createInterface({ input: process.stdin, output, terminal: true });
+  rl.on('SIGINT', () => process.exit(130));
+  const answer = rl.question(prompt);
+  mute = hidden;
+  const text = await answer;
+  rl.close();
+  if (hidden) process.stdout.write('\n');
+  return text;
+}
+
+async function main() {
+  const { values: args } = parseArgs({ options: { url: { type: 'string' } } });
+  const envFile = join(root, '.env');
+  const old = existsSync(envFile) ? parseEnv(readFileSync(envFile, 'utf8')) : {};
+  const url = args.url || old.PRIORITY_URL || (await ask('Priority web address: ')).trim();
+  if (url.includes('YOUR-PRIORITY-ADDRESS')) throw new Error('Put your real Priority address in the -Url part of the line.');
+  const user = (await ask(old.PRIORITY_USER ? `Username [${old.PRIORITY_USER}]: ` : 'Username: ')).trim() || old.PRIORITY_USER;
+  const password = (await ask(old.PRIORITY_PASSWORD ? 'Password [Enter keeps the saved one]: ' : 'Password: ', { hidden: true })) || old.PRIORITY_PASSWORD;
+  if (!user || !password) throw new Error('Username and password are required.');
+  const env = {
+    PRIORITY_FORMS: 'לקוחות,הזמנות לקוח',
+    API_TOKEN: randomBytes(32).toString('hex'),
+    ...old,
+    PRIORITY_URL: url, PRIORITY_USER: user, PRIORITY_PASSWORD: password,
+  };
+  const config = loadConfig({ ...process.env, ...env });
+  writeFileSync(envFile, envText(env), { mode: 0o600 });
+
+  console.log('Testing the connection. This can take a minute...');
+  const report = join(root, 'discovery.json');
+  rmSync(report, { force: true });
+  const priority = new PriorityWeb(config, async (page) => {
+    const data = await snapshot(page).catch(() => null);
+    if (data) writeFileSync(report, JSON.stringify(data, null, 1));
+  });
+  try {
+    await priority.readForm(config.forms[0], 1);
+  } catch (e) {
+    console.error(`\nInstalled, but the connection test did not pass:\n${e.message}\n`);
+    if (existsSync(report)) console.error(`Send this file to Claude (screen structure only, no data): ${report}`);
+    process.exitCode = 2;
+    return;
+  } finally {
+    await priority.close();
+  }
+  console.log('Connected to Priority.');
+
+  const entry = { command: process.execPath, args: [`--env-file=${envFile}`, join(root, 'src', 'mcp.js')] };
+  const claudeDir = process.platform === 'win32'
+    ? join(process.env.APPDATA ?? '', 'Claude')
+    : join(homedir(), 'Library', 'Application Support', 'Claude');
+  if (existsSync(claudeDir)) {
+    addToClaude(join(claudeDir, 'claude_desktop_config.json'), entry);
+    console.log('Added to Claude Desktop. Quit it fully and open it again.');
+  } else {
+    console.log(`Claude Desktop was not found. MCP settings for another client:\n${JSON.stringify({ mcpServers: { priority: entry } }, null, 2)}`);
+  }
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((e) => { console.error(e.message); process.exit(1); });
+}

@@ -9,6 +9,7 @@
   "scripts": {
     "api": "node --env-file-if-exists=.env src/api.js",
     "mcp": "node --env-file-if-exists=.env src/mcp.js",
+    "setup": "node scripts/setup.js",
     "discover": "node --env-file-if-exists=.env scripts/discover.js",
     "test": "node --test test/*.test.js"
   },

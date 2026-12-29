@@ -15,8 +15,10 @@ export class PriorityWeb {
   #queue = Promise.resolve();
   #loginError = null;
 
-  constructor(config) {
+  /** onStuck(page), if given, runs when a step fails, before its page closes. */
+  constructor(config, onStuck = async () => {}) {
     this.config = config;
+    this.onStuck = onStuck;
   }
 
   listForms() {
@@ -47,6 +49,9 @@ export class PriorityWeb {
       const grid = page.locator(s.grid).first();
       await grid.waitFor();
       return { form, ...(await this.#readGrid(page, grid, limit)) };
+    } catch (e) {
+      await this.onStuck(page);
+      throw e;
     } finally {
       await page.close();
     }
@@ -55,9 +60,9 @@ export class PriorityWeb {
   /** Opens a signed-in page on the Priority home screen. */
   async openPage() {
     if (this.#loginError) throw this.#loginError;
-    const { url, user, password, headless, browserPath, timeout, selectors: s } = this.config;
+    const { url, user, password, headless, browser, timeout, selectors: s } = this.config;
     if (!this.browser?.isConnected()) {
-      this.browser = await chromium.launch({ headless, executablePath: browserPath });
+      this.browser = await chromium.launch({ headless, ...browser });
       this.context = await this.browser.newContext();
       this.context.setDefaultTimeout(timeout);
     }
@@ -83,6 +88,7 @@ export class PriorityWeb {
       }
       return page;
     } catch (e) {
+      await this.onStuck(page);
       await page.close();
       throw e;
     }
