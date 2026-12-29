@@ -27,27 +27,36 @@ const wizards = {
 };
 // Same ids and classes as reported from the real screens; the layout is invented.
 const dialogHome = `<div id=hd hidden><div id=companyName>Main</div><input class="searchInput" type=text></div><div id=out></div>
-<div class=subjectsMenuItem><a onclick="sub.hidden=false"><p>Plain</p></a></div><div id=sub hidden><a onclick="open1()">Plain</a></div>
-<div id=dlgs></div><script>
-const lang = '<div class=popupContent><select><option>עברית</option></select><div role=button tabindex=0 class=FirstDialogButton id=ok onkeydown="co()">OK</div></div>';
+<a id=searchbottomHeader onclick="menu()">m</a><div class=subjectsMenuItem><a style="font-size:14px" onclick="document.title='wrong'">Plain</a></div>
+<a id=personal_menu onclick="pm.hidden=false">me</a><div id=pm hidden><a onclick="fetch('/signout')">יציאה</a></div>
+<div id=dlgs></div><div id=pop hidden></div><script>
+const lang = '<div class=popupContent><select><option>עברית</option></select><div role=button tabindex=0 class=FirstDialogButton id=ok onclick="co()">OK</div></div>';
 function co() { hd.hidden = false; dlgs.innerHTML = '<table class=selectCompanyDlgContent><tr><td><select></select><select id=sel></select></td><td><div role=button class=FirstDialogButton onclick="done()">OK</div></td></tr></table>';
   if (location.search === '?text') { sel.outerHTML = '<div id=ls><div onclick="pickT(this)">Main</div><div onclick="pickT(this)">Test Co 2</div><div onclick="pickT(this)">\\u200FTest\\u00A0Co</div></div>'; }
+  else if (location.search === '?drop') { sel.outerHTML = '<div id=cb style="width:90px;height:20px"></div><div style="width:24px;height:24px" onclick="pop.hidden=false"></div>'; pop.innerHTML = '<input value="Main"><p onclick="fill1(this)">Main</p><p onclick="fill1(this)">Test Co 2</p><p onclick="fill1(this)">Test Co</p>'; }
+  else if (location.search === '?type') { sel.outerHTML = '<input id=ty type=text oninput="chosen=this.value">'; }
   else if (location.search !== '?empty') setTimeout(() => { sel.innerHTML = '<option>Main</option><option>Test Co 2</option><option>Test  Co</option>'; }, 1000); }
 let chosen;
+function fill1(o) { chosen = cb.textContent = o.textContent; pop.hidden = true; }
 function pickT(o) { chosen = o.textContent; }
 function done() { companyName.textContent = chosen ?? sel.selectedOptions[0].text; dlgs.innerHTML = ''; }
-function open1() { out.innerHTML = '<h1>Plain</h1><table><tr><th>A</th></tr><tr><td>' + companyName.textContent + '</td></tr></table>'; }
-setTimeout(() => { dlgs.innerHTML = lang; ok.focus(); }, 5500);
+let row = '';
+function menu() { dlgs.innerHTML = '<div class=popupContent><b>חיפוש בתפריט</b><input id=q><div role=button onclick="list()">חיפוש</div><div id=res></div><div role=button onclick="open1()">הפעלה</div></div>'; }
+function list() { res.innerHTML = [['R', q.value], ['F', 'Other -> ' + q.value], ['F', q.value], ['F', q.value + ' 2']].map(([t, n]) => '<li onclick="row=this.textContent"><i class=menu_item_' + t + '></i><span>' + n + '</span></li>').join(''); }
+function open1() { if (row !== 'Plain') return; dlgs.innerHTML = '<div id=note>כבר התחברת למערכת כמשתמש אחר <button onclick="dlgs.innerHTML=out2()">אישור</button></div>'; }
+function out2() { out.innerHTML = '<div style="font-size:20px">Plain</div><table><tr><th>A</th></tr><tr><td>' + companyName.textContent + '</td></tr><tr><td></td></tr></table>'; return ''; }
+setTimeout(() => { dlgs.innerHTML = lang; ok.focus(); }, 3000);
 </script>`;
 const home = `<button class=company-name onclick="list.hidden=false">Main</button><div id=list hidden>
 <div role=option onclick="pick(this)">Test Co 2</div><div role=option onclick="pick(this)">Test Co</div><div role=option onclick="list.hidden=true">Broken</div></div><input type=search><div id=r></div><div id=f></div><script>
 function pick(o) { document.querySelector('.company-name').textContent = o.textContent; list.hidden = true; }
 const c = new URLSearchParams(location.search).get('c'); if (c) document.querySelector('.company-name').textContent = c;
-const names = ['Customers', 'Plain'];
+const names = ['Customers', 'Plain', 'Blank'];
 document.querySelector('input').oninput = (e) => {
   r.innerHTML = names.filter(n => n === e.target.value).map(n => '<div role=option>' + n + '</div>').join('');
-  r.onclick = () => e.target.value === 'Customers' ? virtual() : plain();
+  r.onclick = () => e.target.value === 'Customers' ? virtual() : e.target.value === 'Blank' ? blank() : plain();
 };
+function blank() { f.innerHTML = '<h1>Blank</h1><table><tr><th>A</th></tr><tr><td></td></tr></table>'; }
 function plain() { const v = document.querySelector('.company-name').textContent === 'Main' ? 'x' : document.querySelector('.company-name').textContent;
   f.innerHTML = '<h1>Plain</h1><table><tr><th>A</th></tr><tr><td>' + v + '</td></tr><tr><td>' + v + '</td></tr></table>'; }
 function virtual() {
@@ -60,12 +69,14 @@ function virtual() {
 }</script>`;
 
 let logins = 0;
+let signouts = 0;
 let homeBroken = false;
 const token = 't'.repeat(32);
 const fake = createServer(async (req, res) => {
   let body = '';
   for await (const c of req) body += c;
   res.setHeader('content-type', 'text/html; charset=utf-8');
+  if (req.url === '/signout') signouts++;
   if (req.method === 'POST') {
     logins++;
     const user = new URLSearchParams(body);
@@ -80,7 +91,7 @@ let env, web, api, base;
 before(async () => {
   await once(fake.listen(0, '127.0.0.1'), 'listening');
   env = { PRIORITY_URL: `http://127.0.0.1:${fake.address().port}/`, PRIORITY_USER: 'bot', PRIORITY_PASSWORD: 'ok',
-    PRIORITY_FORMS: 'Customers,Plain', BROWSER_PATH: process.env.BROWSER_PATH ?? '', TIMEOUT_MS: '4000' };
+    PRIORITY_FORMS: 'Customers,Plain,Blank', BROWSER_PATH: process.env.BROWSER_PATH ?? '', TIMEOUT_MS: '4000' };
   web = new PriorityWeb(loadConfig(env));
   api = createApi(web, token);
   await once(api.listen(0, '127.0.0.1'), 'listening');
@@ -151,15 +162,31 @@ test('goes through the language and company screens', async () => {
     } finally { await w.close(); }
   }));
 });
-test('uses the company dialog and the subject menu', async () => {
+test('uses the company dialog and the menu search, then signs out', async () => {
   const make = (company, path = 'dialog') => new PriorityWeb(loadConfig({ ...env, PRIORITY_URL: env.PRIORITY_URL + path, PRIORITY_COMPANY: company, TIMEOUT_MS: '9000' }));
   const [text, ok, bad, empty] = [make('Test Co', 'dialog?text'), make('Test Co'), make('Nope'), make('Test Co', 'dialog?empty')];
   const [asText, read, refused, unread] = await Promise.allSettled([text, ok, bad, empty].map((w) => w.readForm('Plain')));
   await Promise.all([text, ok, bad, empty].map((w) => w.close()));
+  assert.ok(signouts >= 2);
   assert.match(asText.value?.rows[0].A ?? asText.reason.message, /^\W?Test.Co$/);
   assert.equal(read.value?.rows[0].A, 'Test Co', read.reason?.message);
-  assert.deepEqual(refused.reason.choices, ['Main', 'Test Co 2', 'Test  Co', 'OK']);
+  assert.deepEqual(refused.reason.choices, ['Main', 'Test Co 2', 'Test Co', 'OK']);
   assert.deepEqual(unread.reason.choices, ['OK']);
+});
+test('a blank form is not reported as an empty table', async () => {
+  await assert.rejects(web.readForm('Blank'), /shows no records/);
+});
+test('opens or types into a company field without a list', async () => {
+  await Promise.all(['drop', 'type'].map(async (kind) => {
+    const w = new PriorityWeb(loadConfig({ ...env, PRIORITY_URL: `${env.PRIORITY_URL}dialog?${kind}`, PRIORITY_COMPANY: 'Test Co', TIMEOUT_MS: '9000' }));
+    try { assert.equal((await w.readForm('Plain')).rows[0].A, 'Test Co', kind); } finally { await w.close(); }
+  }));
+});
+test('shows the names found by opening the company field', async () => {
+  const w = new PriorityWeb(loadConfig({ ...env, PRIORITY_URL: `${env.PRIORITY_URL}dialog?drop`, PRIORITY_COMPANY: 'Nope', TIMEOUT_MS: '9000' }));
+  try {
+    await assert.rejects(w.readForm('Plain'), (e) => e.choices.includes('Test Co') && e.choices.includes('Test Co 2'));
+  } finally { await w.close(); }
 });
 test('signs in with a Hebrew username', async () => {
   const w = new PriorityWeb(loadConfig({ ...env, PRIORITY_USER: 'קלוד' }));

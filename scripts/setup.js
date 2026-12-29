@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs, parseEnv } from 'node:util';
 import { loadConfig } from '../src/config.js';
 import { PriorityWeb } from '../src/priority.js';
-import { saveReport, snapshot } from '../src/snapshot.js';
+import { dialogSummary, saveReport, snapshot } from '../src/snapshot.js';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -79,7 +79,7 @@ async function main() {
   let copied = false;
   const known = { company: config.company, form: config.forms[0], language: config.language };
   const screens = {};
-  const record = async (name, page) => { screens[name] = await snapshot(page, known).catch(() => []); };
+  const record = async (name, page) => { screens[name] = await snapshot(page, known, name === 'form').catch(() => []); };
   const priority = new PriorityWeb(config, {
     onStep: record,
     onStuck: async (page) => {
@@ -93,6 +93,7 @@ async function main() {
     console.error(`\nInstalled, but the connection test did not pass:\n${e.message}\n`);
     if (e.choices?.length) {
       console.error(`Texts in the company dialog:\n  ${e.choices.join('\n  ')}\n`);
+      console.error(`Structure of the dialog:\n${dialogSummary(screens.stuck ?? [])}\n`);
       console.error("If your company is there under another name, put that name in .env as PRIORITY_COMPANY='...' and run this again.\n");
     }
     if (copied) console.error('The screen structure (no data) is on your clipboard. Go to the Claude chat, press Ctrl+V and send.');

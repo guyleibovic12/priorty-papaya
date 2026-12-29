@@ -52,7 +52,8 @@ export class PriorityWeb {
     const page = await this.openPage();
     try {
       await this.#openForm(page, form);
-      await page.locator(s.formTitle).getByText(form, { exact: true }).first().waitFor();
+      await this.#waitForTitle(page, form);
+      await this.onStep('form', page);
       const grid = page.locator(s.grid).first();
       await grid.waitFor();
       return { form, company: this.config.company ?? 'default (not checked)', ...(await this.#readGrid(page, grid, limit)) };
@@ -60,32 +61,67 @@ export class PriorityWeb {
       await this.onStuck(page);
       throw e;
     } finally {
-      await page.close();
+      // Kept until the next read, so that close() can still sign out from it.
+      await this.lastPage?.close();
+      this.lastPage = page;
     }
   }
 
-  /** Finds the form through the search box, else through the subject menu. */
+  /** Waits for the form's name as a title, not as a tile or a menu entry. */
+  async #waitForTitle(page, form) {
+    const { timeout, selectors: s } = this.config;
+    const heading = page.locator(s.formTitle).getByText(form, { exact: true }).first();
+    for (const end = Date.now() + timeout; Date.now() < end; await page.waitForTimeout(250)) {
+      await this.#dismissNotice(page);
+      if (await heading.isVisible()) return;
+      const large = await page.getByText(form, { exact: true }).evaluateAll((els) => els.some((el) => el.checkVisibility()
+        && parseFloat(getComputedStyle(el).fontSize) >= 18 && !el.closest('.subjectsMenuItem, .popupContent')));
+      if (large) return;
+    }
+    throw new Error(`The form "${form}" did not open.`);
+  }
+
+  /** Closes the "already signed in on another device" notice, and no other message. */
+  async #dismissNotice(page) {
+    if (await page.getByText(/כבר התחברת למערכת/).first().isVisible()) {
+      await page.getByText('אישור', { exact: true }).filter({ visible: true }).last().click({ timeout: 2000 }).catch(() => {});
+    }
+  }
+
+  /** Finds the form through Priority's menu search window, else through a search box. */
   async #openForm(page, form) {
     const { timeout, selectors: s } = this.config;
-    const named = (selector) => page.locator(selector).getByText(form, { exact: true })
-      .or(page.locator(selector).and(page.getByText(form, { exact: true }))).first();
-    const search = page.locator(s.menuSearch).first();
     await this.onStep('home', page);
-    await search.click();
-    await search.pressSequentially(form, { delay: 40 });
-    const found = await named(s.menuResult).waitFor({ timeout: Math.min(6000, timeout) }).then(() => true, () => false);
-    await this.onStep('search', page);
-    if (found) {
-      await named(s.menuResult).click();
-    } else {
-      await search.fill('');
-      await page.keyboard.press('Escape');
-      await named(s.subject).click({ timeout: Math.min(6000, timeout) });
-      await named(s.menuItem).waitFor({ timeout: Math.min(6000, timeout) }).catch(() => {});
-      await this.onStep('submenu', page);
-      await named(s.menuItem).click({ timeout: 2000 });
+    const button = page.locator(s.menuButton).first();
+    if (!(await button.isVisible())) {
+      await page.locator(s.menuSearch).first().fill(form);
+      await page.locator(s.menuResult).getByText(form, { exact: true }).first().click();
+      return;
     }
-    await page.waitForTimeout(500);
+    await button.click();
+    const popup = page.locator(s.popup).filter({ has: page.getByText('חיפוש בתפריט', { exact: true }) })
+      .or(page.locator(s.popup).filter({ has: page.getByText('הפעלה', { exact: true }) })).last();
+    await popup.waitFor();
+    await popup.locator('input:visible:not([role=presentation]):not([type=checkbox])').first().fill(form);
+    await popup.getByText('חיפוש', { exact: true }).filter({ visible: true }).last().click();
+    // The list also holds longer names and "form -> subform" paths: only the exact name counts.
+    const results = popup.locator('*:not(input):not(:has(input))').getByText(form, { exact: true });
+    await results.first().waitFor({ state: 'attached', timeout: Math.min(10000, timeout) }).catch(() => {});
+    await this.onStep('search', page);
+    if (!(await results.count())) throw new Error(`The menu search has no entry named exactly "${form}". Check PRIORITY_FORMS.`);
+    for (const result of await results.all()) {
+      // P and R entries are programs and reports, which would run instead of open.
+      const runs = await result.evaluate((el) => {
+        const row = el.closest('tr, li') ?? el.parentElement;
+        const marks = [row, ...row.querySelectorAll('*')].map((e) => `${e.getAttribute('class') ?? ''} ${e.getAttribute('src') ?? ''}`);
+        return marks.some((m) => /_[PR](\b|_)/.test(m)) || [...row.querySelectorAll('*')].some((e) => /^[PR]$/.test(e.textContent.trim()));
+      });
+      if (runs) continue;
+      await result.click();
+      await popup.getByText('הפעלה', { exact: true }).filter({ visible: true }).last().click();
+      return;
+    }
+    throw new Error(`"${form}" is a program or a report, not a form.`);
   }
 
   /** Opens a signed-in page on the Priority home screen. */
@@ -105,7 +141,8 @@ export class PriorityWeb {
       return page;
     } catch (e) {
       await this.onStuck(page);
-      await page.close();
+      await this.lastPage?.close();
+      this.lastPage = page;
       throw e;
     }
   }
@@ -154,6 +191,7 @@ export class PriorityWeb {
       }
       homeSince = 0;
       dialogSince = dialog ? dialogSince || Date.now() : 0;
+      await this.#dismissNotice(page);
       let choice;
       for (const c of choices) if (!choice && !c.entered && await c.option.isVisible()) choice = c;
       if (choice && !choice.clicked) {
@@ -165,6 +203,8 @@ export class PriorityWeb {
         await page.keyboard.press('Enter');
         choice.entered = true;
         lastStep = Date.now();
+      } else if (dialog && language && await this.#pickLanguage(page)) {
+        step('language');
       } else if (!choice && dialog) {
         // The language dialog may keep its choice in a list, where it is not page text.
         if (dialogEnters < 2 && Date.now() - dialogSince > 1500) {
@@ -193,6 +233,22 @@ export class PriorityWeb {
     throw error;
   }
 
+  /** Priority's language dialog holds a list and an OK button. */
+  async #pickLanguage(page) {
+    const { language, selectors: s } = this.config;
+    for (const list of await page.locator('select:visible').all()) {
+      const index = (await list.locator('option').allTextContents()).findIndex((t) => normalize(t) === normalize(language));
+      if (index < 0) continue;
+      // This very list: the company dialog that follows may hold one too.
+      const element = await list.elementHandle();
+      await list.selectOption({ index });
+      await page.locator(s.dialogOk).last().click();
+      await element.waitForElementState('hidden');
+      return true;
+    }
+    return false;
+  }
+
   async #showsCompany(page) {
     const wanted = normalize(this.config.company);
     const texts = await page.locator(this.config.selectors.currentCompany).evaluateAll(
@@ -208,6 +264,57 @@ export class PriorityWeb {
     return false;
   }
 
+  /** The parts of the dialog worth clicking: the small arrow button first. */
+  async #companyFields(dialog) {
+    const { selectors: s } = this.config;
+    await dialog.evaluate((root, ok) => {
+      for (const el of root.querySelectorAll('*')) {
+        const { width: w, height: h } = el.getBoundingClientRect();
+        const arrow = w >= 12 && h >= 12 && w <= 40 && h <= 40 && Math.abs(w - h) <= 10
+          && !el.closest(ok) && !el.textContent.trim() && !el.querySelector('*:not(input)');
+        el.toggleAttribute('data-bridge-arrow', arrow);
+      }
+    }, s.dialogOk.replaceAll(':visible', ''));
+    return [...await dialog.locator('[data-bridge-arrow]:visible').all(), ...await dialog.locator(s.companyField).all()];
+  }
+
+  /** Opens one field of the company dialog and picks the wanted name from what appears. */
+  async #pickFromField(page, dialog, field, wanted, names) {
+    const { company, selectors: s } = this.config;
+    const inOk = await field.evaluate((el, ok) => Boolean(el.closest(ok)), s.dialogOk.replaceAll(':visible', ''));
+    if (inOk) return false;
+    // Only what appears after the click counts; the page behind may show the same name.
+    const mark = () => page.evaluate(() => {
+      for (const el of document.querySelectorAll('body *')) if (el.checkVisibility()) el.setAttribute('data-bridge-seen', '');
+    });
+    await mark();
+    await field.click({ timeout: 1500 }).catch(() => {});
+    const editable = await field.evaluate((el) => el.tagName === 'INPUT' && /^(text|search|)$/.test(el.type) && !el.readOnly && !el.disabled);
+    if (editable) await field.fill(company, { timeout: 1500 }).catch(() => {});
+    await page.waitForTimeout(1000);
+    const fresh = page.locator('body *:not([data-bridge-seen]):visible');
+    const texts = await fresh.evaluateAll((els) => els.map((el) => (el.children.length ? '' : el.innerText ?? '')));
+    names.push(...texts);
+    const index = texts.findLastIndex((t) => normalize(t) === wanted);
+    const shown = async () => (await dialog.locator('*').evaluateAll(
+      (els) => els.map((el) => (el.tagName === 'INPUT' ? el.value : el.innerText) ?? ''),
+    )).some((t) => normalize(t) === wanted);
+    let chosen = false;
+    if (index >= 0) {
+      await fresh.nth(index).click({ timeout: 1500 });
+      await page.waitForTimeout(500);
+      chosen = await shown();
+      if (!chosen) {
+        await page.keyboard.press('Enter');
+        await page.waitForTimeout(500);
+        chosen = await shown();
+      }
+    }
+    await page.evaluate(() => document.querySelectorAll('[data-bridge-seen]').forEach((el) => el.removeAttribute('data-bridge-seen')));
+    // A typed name is only a request: #useCompany checks what Priority then shows.
+    return chosen || (editable && normalize(await field.inputValue().catch(() => '')) === wanted);
+  }
+
   /** Picks the configured company in Priority's own dialog and confirms it. */
   async #pickInDialog(page) {
     const { company, timeout, selectors: s } = this.config;
@@ -216,11 +323,14 @@ export class PriorityWeb {
       const wanted = normalize(company);
       let picked = false;
       let names = [];
+      const fromFields = [];
       // The dialog opens before its list is filled.
-      for (const end = Date.now() + Math.min(15000, timeout); !picked && Date.now() < end; await page.waitForTimeout(250)) {
+      const opened = Date.now();
+      let tried = 0;
+      for (const end = opened + Math.min(20000, timeout); !picked && Date.now() < end; await page.waitForTimeout(250)) {
         names = [];
         for (const list of await dialog.locator('select').all()) {
-          const options = await list.locator('option').allTextContents();
+          const options = await list.locator('option').evaluateAll((els) => els.map((o) => o.text || o.label));
           names.push(...options);
           const index = options.findIndex((o) => normalize(o) === wanted);
           if (index >= 0) {
@@ -240,8 +350,15 @@ export class PriorityWeb {
           await items.nth(index).click();
           picked = true;
         }
+        // Still nothing: the list may open only from its field, outside the dialog.
+        if (!picked && Date.now() - opened > Math.min(4000, timeout / 3)) {
+          const fields = await this.#companyFields(dialog);
+          if (tried < Math.min(8, fields.length)) {
+            picked = await this.#pickFromField(page, dialog, fields[tried++], wanted, fromFields);
+          }
+        }
       }
-      names = [...new Set(names.map((n) => n.trim()).filter(Boolean))];
+      names = [...new Set([...names, ...fromFields].map((n) => n.trim()).filter(Boolean))];
       if (!picked) {
         throw Object.assign(new Error(names.length
           ? 'The company in PRIORITY_COMPANY is not in the company dialog, so nothing was read.'
@@ -322,7 +439,10 @@ export class PriorityWeb {
       idle = rows.size === before && atEnd ? idle + 1 : 0;
       await page.waitForTimeout(200);
     }
-    const all = [...rows.values()];
+    const read = [...rows.values()];
+    // A form opens on an empty line, before any record is retrieved.
+    const all = read.filter((cells) => cells.some((c) => c !== ''));
+    if (read.length && !all.length) throw new Error('The form opened, but it shows no records.');
     const bad = all.find((r) => r.length !== columns.length);
     if (bad) {
       throw new Error(`Grid has ${columns.length} headers but a row has ${bad.length} cells. Adjust selectors.json.`);
@@ -338,7 +458,19 @@ export class PriorityWeb {
     };
   }
 
+  /** Signs out where it can: a session left open blocks or warns the next login. */
+  async #signOut() {
+    const page = this.lastPage;
+    if (!page || page.isClosed()) return;
+    const menu = page.locator(this.config.selectors.personalMenu).first();
+    if (!(await menu.isVisible())) return;
+    await menu.click({ timeout: 3000 });
+    await page.getByText(/^\s*(יציאה|התנתק|התנתקות|ניתוק|log ?out|sign ?out)\s*$/i).filter({ visible: true }).first().click({ timeout: 3000 });
+    await page.waitForTimeout(1000);
+  }
+
   async close() {
+    await this.#signOut().catch(() => {});
     await this.browser?.close();
   }
 }

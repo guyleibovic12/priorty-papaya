@@ -4,15 +4,17 @@
   "submit": "button[type=submit]:visible, input[type=submit]:visible",
   "currentCompany": "#companyName:visible, .company-name:visible",
   "companyDialog": ".selectCompanyDlgContent:visible",
+  "companyField": "input:not([role=presentation]):not([type=hidden]):visible, [role=combobox]:visible, img:visible, button:visible, [class*=combo i]:visible, [class*=drop i]:visible, [class*=arrow i]:visible, [class*=listbox i]:visible",
   "dialogOk": ".FirstDialogButton:visible",
   "companyOption": "[role=option]:visible, [role=menuitem]:visible, [role=row]:visible, li:visible",
   "menuSearch": "input.searchInput:visible, input[type=search]:visible, [role=searchbox]:visible",
-  "subject": ".subjectsMenuItem a:visible",
-  "menuItem": "a:visible:not(.subjectsMenuItem a):not(.merk_menu_item_P):not(.merk_menu_item_R)",
   "menuResult": ".ui-autocomplete li:visible, [role=option]:visible, [role=menuitem]:visible",
   "formTitle": "[role=heading]:visible, h1:visible, h2:visible",
   "grid": "[role=grid]:visible, table:visible",
   "header": "[role=columnheader], th",
   "row": "[role=row]:has([role=gridcell]), tr:has(td)",
-  "cell": "[role=gridcell], td"
+  "cell": "[role=gridcell], td",
+  "menuButton": "#searchbottomHeader:visible",
+  "popup": ".popupContent:visible",
+  "personalMenu": "#personal_menu:visible"
 }
