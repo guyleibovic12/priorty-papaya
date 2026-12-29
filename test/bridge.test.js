@@ -1,0 +1,96 @@
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { loadConfig } from '../src/config.js';
+import { PriorityWeb } from '../src/priority.js';
+import { createApi } from '../src/api.js';
+
+// An invented stand-in. It does not reproduce Priority's real screens.
+const login = '<form method=post><input name=u><input name=p type=password><button type=submit>In</button></form>';
+const home = `<input type=search><div id=r></div><div id=f></div><script>
+const names = ['Customers', 'Plain'];
+document.querySelector('input').oninput = (e) => {
+  r.innerHTML = names.filter(n => n === e.target.value).map(n => '<div role=option>' + n + '</div>').join('');
+  r.onclick = () => e.target.value === 'Customers' ? virtual() : plain();
+};
+function plain() { f.innerHTML = '<h1>Plain</h1><table><tr><th>A</th></tr><tr><td>x</td></tr><tr><td>x</td></tr></table>'; }
+function virtual() {
+  f.innerHTML = '<h1>Customers</h1><div role=grid style="height:200px;overflow-y:auto"><div role=row><span role=columnheader>No</span><span role=columnheader>Name</span></div><div id=b style="position:relative;height:5000px"></div></div>';
+  const g = f.querySelector('[role=grid]');
+  const draw = () => { const s = Math.floor(g.scrollTop / 20); let h = '';
+    for (let i = s; i < Math.min(250, s + 12); i++) h += '<div role=row aria-rowindex=' + (i + 1) + ' style="position:absolute;top:' + i * 20 + 'px"><span role=gridcell>' + (i + 1) + '</span><span role=gridcell>לקוח ' + (i + 1) + '</span></div>';
+    b.innerHTML = h; };
+  g.onscroll = draw; draw();
+}</script>`;
+
+let logins = 0;
+const token = 't'.repeat(32);
+const fake = createServer(async (req, res) => {
+  let body = '';
+  for await (const c of req) body += c;
+  res.setHeader('content-type', 'text/html; charset=utf-8');
+  if (req.method === 'POST') {
+    logins++;
+    if (body === 'u=bot&p=ok') {
+      res.writeHead(303, { 'set-cookie': 's=1', location: '/' });
+      return res.end();
+    }
+  }
+  res.end(req.headers.cookie?.includes('s=1') ? home : login);
+});
+let env, web, api, base;
+before(async () => {
+  await once(fake.listen(0, '127.0.0.1'), 'listening');
+  env = { PRIORITY_URL: `http://127.0.0.1:${fake.address().port}/`, PRIORITY_USER: 'bot', PRIORITY_PASSWORD: 'ok',
+    PRIORITY_FORMS: 'Customers,Plain', BROWSER_PATH: process.env.BROWSER_PATH ?? '', TIMEOUT_MS: '4000' };
+  web = new PriorityWeb(loadConfig(env));
+  api = createApi(web, token);
+  await once(api.listen(0, '127.0.0.1'), 'listening');
+  base = `http://127.0.0.1:${api.address().port}`;
+});
+after(async () => { await web.close(); api.close(); fake.close(); fake.closeAllConnections(); api.closeAllConnections(); });
+
+test('reads every row of a virtual grid', async () => {
+  const r = await web.readForm('Customers', 1000);
+  assert.equal(r.rows.length, 250);
+  assert.deepEqual(r.rows[249], { No: '250', Name: 'לקוח 250' });
+  assert.equal(r.complete, true);
+});
+test('marks a limited answer incomplete', async () => {
+  const r = await web.readForm('Customers', 20);
+  assert.equal(r.rows.length, 20);
+  assert.equal(r.complete, false);
+});
+test('keeps identical rows, and queued reads do not mix', async () => {
+  const [a, b] = await Promise.all([web.readForm('Plain'), web.readForm('Customers', 5)]);
+  assert.deepEqual(a.rows, [{ A: 'x' }, { A: 'x' }]);
+  assert.equal(b.rows.length, 5);
+  assert.equal(logins, 1);
+});
+test('HTTP API guards access', async () => {
+  const headers = { authorization: `Bearer ${token}` };
+  assert.equal((await fetch(`${base}/forms`)).status, 401);
+  assert.equal((await fetch(`${base}/forms`, { method: 'POST', headers })).status, 405);
+  assert.equal((await fetch(`${base}/forms/Salaries`, { headers })).status, 403);
+  assert.equal((await fetch(`${base}/forms/Plain?limit=0`, { headers })).status, 400);
+  assert.equal((await (await fetch(`${base}/forms/Plain`, { headers })).json()).rows.length, 2);
+});
+test('a failed login is tried only once', async () => {
+  const bad = new PriorityWeb(loadConfig({ ...env, PRIORITY_PASSWORD: 'no', TIMEOUT_MS: '1000' }));
+  const start = logins;
+  await assert.rejects(bad.readForm('Plain'), /Login/);
+  await assert.rejects(bad.readForm('Plain'), /Login/);
+  assert.equal(logins, start + 1);
+  await bad.close();
+});
+test('MCP server lists and reads forms', async () => {
+  const client = new Client({ name: 'test', version: '1' });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: ['src/mcp.js'], env: { ...process.env, ...env } }));
+  assert.deepEqual((await client.listTools()).tools.map((t) => t.name), ['list_forms', 'read_form']);
+  const r = await client.callTool({ name: 'read_form', arguments: { form: 'Plain' } });
+  assert.equal(JSON.parse(r.content[0].text).rows.length, 2);
+  await client.close();
+});

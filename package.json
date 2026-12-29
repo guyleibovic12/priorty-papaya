@@ -1,0 +1,20 @@
+{
+  "name": "priority-web-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.9"
+  },
+  "scripts": {
+    "api": "node --env-file-if-exists=.env src/api.js",
+    "mcp": "node --env-file-if-exists=.env src/mcp.js",
+    "discover": "node --env-file-if-exists=.env scripts/discover.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "playwright-core": "^1.66.1",
+    "zod": "^4.6.7"
+  }
+}

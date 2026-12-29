@@ -1,0 +1,147 @@
+import { chromium } from 'playwright-core';
+
+export const MAX_ROWS = 1000;
+
+/** An error caused by the request itself, with the HTTP status to answer. */
+export class RequestError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/** Reads forms through the Priority web UI. It never edits a field or saves. */
+export class PriorityWeb {
+  #queue = Promise.resolve();
+  #loginError = null;
+
+  constructor(config) {
+    this.config = config;
+  }
+
+  listForms() {
+    return this.config.forms;
+  }
+
+  /** Calls run one at a time: they share a single Priority session. */
+  readForm(form, limit = 100) {
+    if (!this.config.forms.includes(form)) {
+      return Promise.reject(new RequestError(403, `Form is not in PRIORITY_FORMS: ${form}`));
+    }
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_ROWS) {
+      return Promise.reject(new RequestError(400, `limit must be a whole number from 1 to ${MAX_ROWS}`));
+    }
+    const result = this.#queue.then(() => this.#read(form, limit));
+    this.#queue = result.catch(() => {});
+    return result;
+  }
+
+  async #read(form, limit) {
+    const s = this.config.selectors;
+    // A fresh page per read, so a grid left from another form is never returned.
+    const page = await this.openPage();
+    try {
+      await page.locator(s.menuSearch).first().fill(form);
+      await page.locator(s.menuResult).getByText(form, { exact: true }).first().click();
+      await page.locator(s.formTitle).getByText(form, { exact: true }).first().waitFor();
+      const grid = page.locator(s.grid).first();
+      await grid.waitFor();
+      return { form, ...(await this.#readGrid(page, grid, limit)) };
+    } finally {
+      await page.close();
+    }
+  }
+
+  /** Opens a signed-in page on the Priority home screen. */
+  async openPage() {
+    if (this.#loginError) throw this.#loginError;
+    const { url, user, password, headless, browserPath, timeout, selectors: s } = this.config;
+    if (!this.browser?.isConnected()) {
+      this.browser = await chromium.launch({ headless, executablePath: browserPath });
+      this.context = await this.browser.newContext();
+      this.context.setDefaultTimeout(timeout);
+    }
+    const page = await this.context.newPage();
+    try {
+      await page.goto(url);
+      const passwordField = page.locator(s.password).first();
+      const home = page.locator(s.menuSearch).first();
+      await passwordField.or(home).first().waitFor();
+      if (await passwordField.isVisible()) {
+        await page.locator(s.username).first().fill(user);
+        await passwordField.fill(password);
+        await page.locator(s.submit).first().click();
+        try {
+          await home.waitFor();
+        } catch {
+          // Repeated failures can lock the Priority user, so never retry by itself.
+          this.#loginError = new Error(
+            'Login did not reach the home screen. Check the user, password and selectors.json, then restart. No further login will be tried.',
+          );
+          throw this.#loginError;
+        }
+      }
+      return page;
+    } catch (e) {
+      await page.close();
+      throw e;
+    }
+  }
+
+  async #readGrid(page, grid, limit) {
+    const { header, row, cell } = this.config.selectors;
+    const columns = (await grid.locator(header).allInnerTexts()).map((t) => t.trim());
+    const rows = new Map();
+    let indexed = true;
+    let atEnd = false;
+    let idle = 0;
+    while (rows.size <= limit && idle < 3) {
+      const before = rows.size;
+      const seen = await grid.locator(row).evaluateAll(
+        (els, cellSel) => els.map((el) => ({
+          index: el.getAttribute('aria-rowindex'),
+          cells: [...el.querySelectorAll(cellSel)].map((c) => (c.querySelector('input')?.value ?? c.innerText).trim()),
+        })),
+        cell,
+      );
+      seen.forEach((r, i) => {
+        if (r.index === null) indexed = false;
+        rows.set(r.index ?? `pos-${i}`, r.cells);
+      });
+      // Without row indexes, rows met after scrolling cannot be told from repeats.
+      const moved = await grid.evaluate((el, scroll) => {
+        let box = el;
+        while (box && !(box.scrollHeight > box.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(box).overflowY))) {
+          box = box.parentElement;
+        }
+        if (!box) return false;
+        const top = box.scrollTop;
+        if (box.scrollHeight - top - box.clientHeight <= 1) return false;
+        if (scroll) box.scrollTop = top + box.clientHeight * 0.8;
+        return true;
+      }, indexed);
+      atEnd = !moved;
+      if (!indexed) break;
+      idle = rows.size === before && atEnd ? idle + 1 : 0;
+      await page.waitForTimeout(200);
+    }
+    const all = [...rows.values()];
+    const bad = all.find((r) => r.length !== columns.length);
+    if (bad) {
+      throw new Error(`Grid has ${columns.length} headers but a row has ${bad.length} cells. Adjust selectors.json.`);
+    }
+    if (new Set(columns).size !== columns.length) {
+      throw new Error('Grid has repeated or empty column names. Adjust selectors.json.');
+    }
+    return {
+      columns,
+      rows: all.slice(0, limit).map((r) => Object.fromEntries(columns.map((c, i) => [c, r[i]]))),
+      // false: the form holds, or may hold, rows that are not in this answer
+      complete: atEnd && all.length <= limit,
+    };
+  }
+
+  async close() {
+    await this.browser?.close();
+  }
+}
