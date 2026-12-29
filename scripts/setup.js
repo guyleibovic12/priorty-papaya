@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs, parseEnv } from 'node:util';
 import { loadConfig } from '../src/config.js';
 import { PriorityWeb } from '../src/priority.js';
-import { snapshot } from '../src/snapshot.js';
+import { saveReport, snapshot } from '../src/snapshot.js';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -73,15 +73,17 @@ async function main() {
   console.log('Testing the connection. This can take a minute...');
   const report = join(root, 'discovery.json');
   rmSync(report, { force: true });
+  let copied = false;
   const priority = new PriorityWeb(config, async (page) => {
-    const data = await snapshot(page, { company: config.company, form: config.forms[0] }).catch(() => null);
-    if (data) writeFileSync(report, JSON.stringify(data, null, 1));
+    const data = await snapshot(page, { company: config.company, form: config.forms[0], language: config.language }).catch(() => null);
+    if (data) copied = saveReport(report, { stuck: data });
   });
   try {
     await priority.readForm(config.forms[0], 1);
   } catch (e) {
     console.error(`\nInstalled, but the connection test did not pass:\n${e.message}\n`);
-    if (existsSync(report)) console.error(`Send this file to Claude (screen structure only, no data): ${report}`);
+    if (copied) console.error('The screen structure (no data) is on your clipboard. Go to the Claude chat, press Ctrl+V and send.');
+    else if (existsSync(report)) console.error(`Send this file to Claude (screen structure only, no data): ${report}`);
     process.exitCode = 2;
     return;
   } finally {

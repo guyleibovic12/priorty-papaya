@@ -6,7 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { loadConfig } from '../src/config.js';
 import { PriorityWeb } from '../src/priority.js';
-import { snapshot } from '../src/snapshot.js';
+import { snapshot, summary } from '../src/snapshot.js';
 import { createApi } from '../src/api.js';
 
 // An invented stand-in. It does not reproduce Priority's real screens.
@@ -15,9 +15,20 @@ const logins2 = {
   '/label': login.replace('<button type=submit>In</button>', '<button type=button onclick="this.form.submit()">כניסה</button>'),
   '/enter': login.replace('<button type=submit>In</button>', '<div>Go</div>').replace('type=password', 'type=password onkeydown="if(event.key===`Enter`)this.form.submit()"'),
 };
+// After login: a language choice, then a company choice, then the home page.
+const wizard = (languageHtml, confirm) => `<div id=w>${languageHtml}</div><script>
+function company() { w.innerHTML = '<ul><li onclick="${confirm ? 'void 0' : 'go(this)'}">Main</li><li tabindex=0 onclick="${confirm ? 'this.focus()' : 'go(this)'}" onkeydown="go(this)">Test Co</li></ul>'; }
+function go(o) { location.href = '/home?c=' + encodeURIComponent(o.textContent); }
+</script>`;
+const wizards = {
+  '/click': wizard('<ul><li>English</li><li onclick="company()">עברית</li></ul>', false),
+  '/confirm': wizard('<ul><li tabindex=0 onkeydown="company()">עברית</li></ul>', true).replace('</script>', "document.querySelector('li').onclick = (e) => e.target.focus();</script>"),
+  '/field': wizard('<input value="עברית" autofocus onkeydown="company()">', false),
+};
 const home = `<button class=company-name onclick="list.hidden=false">Main</button><div id=list hidden>
 <div role=option onclick="pick(this)">Test Co 2</div><div role=option onclick="pick(this)">Test Co</div><div role=option onclick="list.hidden=true">Broken</div></div><input type=search><div id=r></div><div id=f></div><script>
 function pick(o) { document.querySelector('.company-name').textContent = o.textContent; list.hidden = true; }
+const c = new URLSearchParams(location.search).get('c'); if (c) document.querySelector('.company-name').textContent = c;
 const names = ['Customers', 'Plain'];
 document.querySelector('input').oninput = (e) => {
   r.innerHTML = names.filter(n => n === e.target.value).map(n => '<div role=option>' + n + '</div>').join('');
@@ -45,11 +56,11 @@ const fake = createServer(async (req, res) => {
     logins++;
     const user = new URLSearchParams(body);
     if (['bot', 'קלוד'].includes(user.get('u')) && user.get('p') === 'ok') {
-      res.writeHead(303, { 'set-cookie': 's=1', location: '/' });
+      res.writeHead(303, { 'set-cookie': 's=1', location: req.url });
       return res.end();
     }
   }
-  res.end(req.headers.cookie?.includes('s=1') ? (homeBroken ? '<p>Welcome</p>' : home) : logins2[req.url] ?? login);
+  res.end(req.headers.cookie?.includes('s=1') ? (homeBroken ? '<p>Welcome</p>' : wizards[req.url] ?? home) : logins2[req.url] ?? login);
 });
 let env, web, api, base;
 before(async () => {
@@ -109,9 +120,22 @@ test('signs in without a standard submit button', async () => {
 test('snapshot marks known names and leaves out page text', async () => {
   const page = await web.openPage();
   const text = JSON.stringify(await snapshot(page, { company: 'Main' }));
+  const short = summary({ home: await snapshot(page, { company: 'Main' }) });
   await page.close();
+  assert.match(short, /\*company\* f0 button "company-name"/);
+  assert.doesNotMatch(short, /Main|Test Co/);
   assert.match(text, /"match":\["company"\],"tag":"button"/);
   assert.doesNotMatch(text, /Main|Test Co/);
+});
+test('goes through the language and company screens', async () => {
+  await Promise.all(Object.keys(wizards).map(async (path) => {
+    const w = new PriorityWeb(loadConfig({ ...env, PRIORITY_URL: env.PRIORITY_URL + path.slice(1), PRIORITY_COMPANY: 'Test Co', TIMEOUT_MS: '9000' }));
+    try {
+      const r = await w.readForm('Plain');
+      assert.equal(r.rows[0].A, 'Test Co', path);
+      assert.equal((await w.readForm('Plain')).rows[0].A, 'Test Co', `${path} again`);
+    } finally { await w.close(); }
+  }));
 });
 test('signs in with a Hebrew username', async () => {
   const w = new PriorityWeb(loadConfig({ ...env, PRIORITY_USER: 'קלוד' }));
@@ -128,7 +152,7 @@ test('a failed login is tried only once', async () => {
 test('an unknown home screen is not reported as a refused password', async () => {
   const w = new PriorityWeb(loadConfig({ ...env, TIMEOUT_MS: '1000' }));
   homeBroken = true;
-  try { await assert.rejects(w.readForm('Plain'), /probably accepted/); } finally { homeBroken = false; await w.close(); }
+  try { await assert.rejects(w.readForm('Plain'), /Steps done: login/); } finally { homeBroken = false; await w.close(); }
 });
 test('MCP server lists and reads forms', async () => {
   const client = new Client({ name: 'test', version: '1' });

@@ -60,7 +60,7 @@ export class PriorityWeb {
   /** Opens a signed-in page on the Priority home screen. */
   async openPage() {
     if (this.#loginError) throw this.#loginError;
-    const { url, user, password, headless, browser, timeout, selectors: s } = this.config;
+    const { url, headless, browser, timeout } = this.config;
     if (!this.browser?.isConnected()) {
       this.browser = await chromium.launch({ headless, ...browser });
       this.context = await this.browser.newContext();
@@ -69,30 +69,66 @@ export class PriorityWeb {
     const page = await this.context.newPage();
     try {
       await page.goto(url);
-      const passwordField = page.locator(s.password).first();
-      const home = page.locator(s.menuSearch).first();
-      await passwordField.or(home).first().waitFor();
-      if (await passwordField.isVisible()) {
-        await page.locator(s.username).first().fill(user);
-        await passwordField.fill(password);
-        await this.#submitLogin(page, passwordField);
-        try {
-          await home.waitFor();
-        } catch {
-          // Repeated failures can lock the Priority user, so never retry by itself.
-          this.#loginError = new Error(await passwordField.isVisible()
-            ? 'Login: still on the login screen. The username or password was refused, or the form was not sent. Not trying again until restart.'
-            : 'Login: the login screen is gone, so the user and password were probably accepted, but the home screen was not recognized. selectors.json needs adjusting.');
-          throw this.#loginError;
-        }
-      }
-      await this.#useCompany(page);
+      const pickedCompany = await this.#reachHome(page);
+      await this.#useCompany(page, pickedCompany);
       return page;
     } catch (e) {
       await this.onStuck(page);
       await page.close();
       throw e;
     }
+  }
+
+  /**
+   * Goes through whichever start screens appear: login, language, company.
+   * Returns whether the company was picked on the way.
+   */
+  async #reachHome(page) {
+    const { user, password, company, language, timeout, selectors: s } = this.config;
+    const passwordField = page.locator(s.password).first();
+    const home = page.locator(s.menuSearch).first();
+    const choices = [['language', language], ['company', company]].filter(([, text]) => text)
+      .map(([name, text]) => ({ name, option: page.getByText(text, { exact: true }).first(), clicked: 0, entered: false }));
+    const done = [];
+    let lastStep = Date.now();
+    let blindEnter = false;
+    const step = (name) => { done.push(name); lastStep = Date.now(); };
+
+    for (const end = Date.now() + timeout; Date.now() < end; await page.waitForTimeout(250)) {
+      if (await passwordField.isVisible()) {
+        if (done.includes('login')) continue;
+        await page.locator(s.username).first().fill(user);
+        await passwordField.fill(password);
+        await this.#submitLogin(page, passwordField);
+        step('login');
+        continue;
+      }
+      if (await home.isVisible()) return done.includes('company');
+      let choice;
+      for (const c of choices) if (!choice && !c.entered && await c.option.isVisible()) choice = c;
+      if (choice && !choice.clicked) {
+        // The option can close by itself between the check and the click.
+        await choice.option.click({ timeout: 2000 }).catch(() => {});
+        choice.clicked = Date.now();
+        step(choice.name);
+      } else if (choice && Date.now() - choice.clicked > 2000) {
+        await page.keyboard.press('Enter');
+        choice.entered = true;
+        lastStep = Date.now();
+      } else if (!choice && !blindEnter && (done.at(-1) ?? 'login') === 'login' && Date.now() - lastStep > Math.min(8000, timeout / 3)) {
+        // The language may be preselected in a field, where it is not page text.
+        await page.keyboard.press('Enter');
+        blindEnter = true;
+        lastStep = Date.now();
+      }
+    }
+    const refused = done.includes('login') && await passwordField.isVisible();
+    const error = new Error(refused
+      ? 'Login: still on the login screen. The username or password was refused, or the form was not sent. Not trying again until restart.'
+      : `The home screen was not recognized. Steps done: ${done.join(', ') || 'none'}. selectors.json needs adjusting.`);
+    // Repeated failures can lock the Priority user, so never retry by itself.
+    if (done.includes('login')) this.#loginError = error;
+    throw error;
   }
 
   /** Submits once: a standard submit button, else a button with a login label, else Enter. */
@@ -105,9 +141,10 @@ export class PriorityWeb {
   }
 
   /** Switches to the configured company, and fails unless the screen then shows it. */
-  async #useCompany(page) {
+  async #useCompany(page, picked) {
     const { company, selectors: s } = this.config;
     if (!company) return;
+    if (picked && await page.getByText(company, { exact: true }).first().waitFor({ timeout: 5000 }).then(() => true, () => false)) return;
     const current = page.locator(s.currentCompany).first();
     const active = page.locator(s.currentCompany).getByText(company, { exact: true })
       .or(page.locator(s.currentCompany).and(page.getByText(company, { exact: true }))).first();

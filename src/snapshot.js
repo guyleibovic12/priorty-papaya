@@ -1,3 +1,6 @@
+import { spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+
 /**
  * Page structure for tuning selectors.json: no field values, texts or grid
  * contents. Elements whose text equals one of `known` ({ label: text }) are
@@ -31,4 +34,27 @@ export async function snapshot(page, known = {}) {
     }
     return out;
   }, known).catch(() => [])));
+}
+
+/** One short line per distinct visible element. `screens` is { name: snapshot }. */
+export function summary(screens, maxLines = 150) {
+  return Object.entries(screens).map(([name, frames]) => {
+    const counts = new Map();
+    frames.forEach((elements, i) => elements.filter((e) => e.visible).forEach((e) => {
+      const attrs = ['type', 'name', 'placeholder', 'role'].filter((k) => e[k]).map((k) => `[${k}=${e[k]}]`).join('');
+      const line = `${e.match ? `*${e.match}* ` : ''}f${i} ${e.tag}${e.id ? `#${e.id}` : ''}${e.class ? ` "${e.class}"` : ''}${attrs} < ${e.parent}`.slice(0, 220);
+      counts.set(line, (counts.get(line) ?? 0) + 1);
+    }));
+    const lines = [...counts].map(([line, n]) => (n > 1 ? `${line} x${n}` : line)).sort((a, b) => b.startsWith('*') - a.startsWith('*'));
+    return `== ${name} (${lines.length})\n${lines.slice(0, maxLines).join('\n')}`;
+  }).join('\n');
+}
+
+/** Saves the full report, and on Windows copies its summary for pasting into a chat. */
+export function saveReport(file, screens) {
+  writeFileSync(file, JSON.stringify(screens, null, 1));
+  const text = summary(screens);
+  writeFileSync(file.replace(/\.json$/, '.txt'), text);
+  if (process.platform !== 'win32') return false;
+  return spawnSync('clip', { input: Buffer.from(`\uFEFF${text}`, 'utf16le') }).status === 0;
 }
