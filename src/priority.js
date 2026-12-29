@@ -75,7 +75,7 @@ export class PriorityWeb {
       if (await passwordField.isVisible()) {
         await page.locator(s.username).first().fill(user);
         await passwordField.fill(password);
-        await page.locator(s.submit).first().click();
+        await this.#submitLogin(page, passwordField);
         try {
           await home.waitFor();
         } catch {
@@ -93,6 +93,15 @@ export class PriorityWeb {
       await page.close();
       throw e;
     }
+  }
+
+  /** Submits once: a standard submit button, else a button with a login label, else Enter. */
+  async #submitLogin(page, passwordField) {
+    const standard = page.locator(this.config.selectors.submit).first();
+    const labelled = page.getByRole('button', { name: /^\s*(כניסה|התחבר|התחברות|היכנס|log ?in|sign ?in)\s*$/i }).first();
+    if (await standard.isVisible()) await standard.click();
+    else if (await labelled.isVisible()) await labelled.click();
+    else await passwordField.press('Enter');
   }
 
   /** Switches to the configured company, and fails unless the screen then shows it. */

@@ -21,7 +21,7 @@ for (const [name, prompt] of [
   ['form', 'Open that form so its rows show, then press Enter '],
 ]) {
   await rl.question(prompt);
-  out[name] = await snapshot(page);
+  out[name] = await snapshot(page, { company: process.env.PRIORITY_COMPANY, form: process.env.PRIORITY_FORMS?.split(',')[0].trim() });
 }
 writeFileSync('discovery.json', JSON.stringify(out, null, 1));
 console.log('Saved discovery.json. Look through it before you share it.');

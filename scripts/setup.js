@@ -70,7 +70,7 @@ async function main() {
   const report = join(root, 'discovery.json');
   rmSync(report, { force: true });
   const priority = new PriorityWeb(config, async (page) => {
-    const data = await snapshot(page).catch(() => null);
+    const data = await snapshot(page, { company: config.company, form: config.forms[0] }).catch(() => null);
     if (data) writeFileSync(report, JSON.stringify(data, null, 1));
   });
   try {

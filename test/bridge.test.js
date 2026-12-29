@@ -6,10 +6,15 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { loadConfig } from '../src/config.js';
 import { PriorityWeb } from '../src/priority.js';
+import { snapshot } from '../src/snapshot.js';
 import { createApi } from '../src/api.js';
 
 // An invented stand-in. It does not reproduce Priority's real screens.
 const login = '<form method=post><input name=u><input name=p type=password><button type=submit>In</button></form>';
+const logins2 = {
+  '/label': login.replace('<button type=submit>In</button>', '<button type=button onclick="this.form.submit()">כניסה</button>'),
+  '/enter': login.replace('<button type=submit>In</button>', '<div>Go</div>').replace('type=password', 'type=password onkeydown="if(event.key===`Enter`)this.form.submit()"'),
+};
 const home = `<button class=company-name onclick="list.hidden=false">Main</button><div id=list hidden>
 <div role=option onclick="pick(this)">Test Co 2</div><div role=option onclick="pick(this)">Test Co</div><div role=option onclick="list.hidden=true">Broken</div></div><input type=search><div id=r></div><div id=f></div><script>
 function pick(o) { document.querySelector('.company-name').textContent = o.textContent; list.hidden = true; }
@@ -42,7 +47,7 @@ const fake = createServer(async (req, res) => {
       return res.end();
     }
   }
-  res.end(req.headers.cookie?.includes('s=1') ? home : login);
+  res.end(req.headers.cookie?.includes('s=1') ? home : logins2[req.url] ?? login);
 });
 let env, web, api, base;
 before(async () => {
@@ -92,6 +97,19 @@ test('HTTP API guards access', async () => {
   assert.equal((await fetch(`${base}/forms/Salaries`, { headers })).status, 403);
   assert.equal((await fetch(`${base}/forms/Plain?limit=0`, { headers })).status, 400);
   assert.equal((await (await fetch(`${base}/forms/Plain`, { headers })).json()).rows.length, 2);
+});
+test('signs in without a standard submit button', async () => {
+  await Promise.all(['label', 'enter'].map(async (path) => {
+    const w = new PriorityWeb(loadConfig({ ...env, PRIORITY_URL: env.PRIORITY_URL + path }));
+    try { assert.equal((await w.readForm('Plain')).rows.length, 2); } finally { await w.close(); }
+  }));
+});
+test('snapshot marks known names and leaves out page text', async () => {
+  const page = await web.openPage();
+  const text = JSON.stringify(await snapshot(page, { company: 'Main' }));
+  await page.close();
+  assert.match(text, /"match":\["company"\],"tag":"button"/);
+  assert.doesNotMatch(text, /Main|Test Co/);
 });
 test('a failed login is tried only once', async () => {
   const bad = new PriorityWeb(loadConfig({ ...env, PRIORITY_PASSWORD: 'no', TIMEOUT_MS: '1000' }));
