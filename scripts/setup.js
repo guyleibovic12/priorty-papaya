@@ -1,5 +1,6 @@
 // Asks for the Priority user, writes .env, tests the connection and, if it
 // works, adds the MCP server to Claude Desktop.
+import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -70,6 +71,8 @@ async function main() {
   const config = loadConfig({ ...process.env, ...env });
   writeFileSync(envFile, envText(env), { mode: 0o600 });
 
+  const version = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout?.trim();
+  console.log(`Version: ${version || 'unknown'}`);
   console.log('Testing the connection. This can take a minute...');
   const report = join(root, 'discovery.json');
   rmSync(report, { force: true });

@@ -27,7 +27,7 @@ export async function snapshot(page, known = {}) {
         placeholder: attr('placeholder'),
         role: attr('role'),
         rowIndex: attr('aria-rowindex'),
-        visible: el.getClientRects().length > 0,
+        visible: el.getClientRects().length > 0 && el.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
         parent: el.parentElement ? `${el.parentElement.tagName.toLowerCase()}.${el.parentElement.getAttribute('class') ?? ''}` : undefined,
       });
       if (out.length === 3000) break;

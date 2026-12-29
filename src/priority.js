@@ -116,10 +116,14 @@ export class PriorityWeb {
     const done = [];
     let lastStep = Date.now();
     let blindEnter = false;
+    let dialogSince = 0;
+    let dialogEnters = 0;
     let homeSince = 0;
     const step = (name) => { done.push(name); lastStep = Date.now(); };
 
-    for (const end = Date.now() + timeout; Date.now() < end; await page.waitForTimeout(250)) {
+    // Each step gets the full timeout: the first load after login can be slow.
+    while (Date.now() - lastStep < timeout) {
+      await page.waitForTimeout(250);
       if (await passwordField.isVisible()) {
         if (done.includes('login')) continue;
         await page.locator(s.username).first().fill(user);
@@ -142,6 +146,7 @@ export class PriorityWeb {
         continue;
       }
       homeSince = 0;
+      dialogSince = dialog ? dialogSince || Date.now() : 0;
       let choice;
       for (const c of choices) if (!choice && !c.entered && await c.option.isVisible()) choice = c;
       if (choice && !choice.clicked) {
@@ -153,6 +158,14 @@ export class PriorityWeb {
         await page.keyboard.press('Enter');
         choice.entered = true;
         lastStep = Date.now();
+      } else if (!choice && dialog) {
+        // The language dialog may keep its choice in a list, where it is not page text.
+        if (dialogEnters < 2 && Date.now() - dialogSince > 1500) {
+          await page.keyboard.press('Enter');
+          dialogEnters++;
+          dialogSince = 0;
+          lastStep = Date.now();
+        }
       } else if (!choice && !blindEnter && (done.at(-1) ?? 'login') === 'login' && Date.now() - lastStep > Math.min(8000, timeout / 3)) {
         // The language may be preselected in a field, where it is not page text.
         await page.keyboard.press('Enter');
@@ -160,10 +173,14 @@ export class PriorityWeb {
         lastStep = Date.now();
       }
     }
+    const seen = [];
+    for (const name of ['menuSearch', 'currentCompany', 'companyDialog', 'dialogOk']) {
+      if (await page.locator(s[name]).first().isVisible()) seen.push(name);
+    }
     const refused = done.includes('login') && await passwordField.isVisible();
     const error = new Error(refused
       ? 'Login: still on the login screen. The username or password was refused, or the form was not sent. Not trying again until restart.'
-      : `The home screen was not recognized. Steps done: ${done.join(', ') || 'none'}. selectors.json needs adjusting.`);
+      : `The home screen was not recognized. Steps done: ${done.join(', ') || 'none'}. On screen: ${seen.join(', ') || 'nothing known'}. Enter pressed: ${dialogEnters + Number(blindEnter)}. selectors.json needs adjusting.`);
     // Repeated failures can lock the Priority user, so never retry by itself.
     if (done.includes('login')) this.#loginError = error;
     throw error;
